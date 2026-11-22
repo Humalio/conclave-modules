@@ -1,0 +1,25 @@
+.meeting-board{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4);min-width:0;max-width:100%}
+.meeting-board>.pcard{min-width:0;padding:var(--s4)}
+.meeting-heading,.meeting-actions{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.meeting-heading>p{flex:1;min-width:0;overflow-wrap:anywhere}
+.meeting-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:var(--s3)}
+.meeting-person{display:grid;min-width:0;align-content:start;padding:var(--s3);background:var(--panel-2);border-radius:var(--r-md)}
+.meeting-person,.meeting-detail,.meeting-message,.meeting-chat-row{overflow-wrap:anywhere}
+.meeting-detail>summary{padding:var(--s3) 0;cursor:pointer}
+.meeting-pair{border-top:1px solid var(--line)}
+.meeting-pair>summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);align-items:start}
+.meeting-relation{font-weight:600}
+.meeting-chat{display:grid;gap:var(--s3)}
+.meeting-chat-row{border-bottom:1px solid var(--line);padding:var(--s3) 0}
+.meeting-chat-row>span{margin-inline-start:var(--s2)}
+.meeting-chat-row>p{white-space:pre-wrap}
+.meeting-message{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin-top:var(--s3)}
+.meeting-message .inp{box-sizing:border-box;min-width:0;width:100%}
+.meeting-present .meeting-edit{display:none}
+@media(max-width:767.98px){.meeting-pair>summary{grid-template-columns:minmax(0,1fr)}}
+.meeting-person,.meeting-detail{grid-template-columns:minmax(0,1fr);min-inline-size:0}
+.meeting-detail .lrow{min-inline-size:0;max-inline-size:100%}
+.meeting-detail .lrow-title,.meeting-detail .lrow-meta{white-space:normal;overflow-wrap:anywhere}
+.meeting-person>p{white-space:normal;min-width:0}
+.meeting-people{min-inline-size:0}
+.meeting-people .chk-row>span{min-width:0;overflow-wrap:anywhere}
