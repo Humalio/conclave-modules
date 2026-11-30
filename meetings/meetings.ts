@@ -8,8 +8,11 @@ import type { Teams } from '../teams/teams.js';
 import type { LeakGuard } from '../guard/leakGuard.js';
 import type { Blueprint } from '../blueprint/blueprint.js';
 import type { Connector } from '../connector/connector.js';
+import type { ResearchBrief } from './module.js';
+import { BRIEF_LIMIT, COMPARISON_PROMPT, PROMPT_LIMIT } from './preparation.js';
 
-const DAY = 86_400_000;
+const EVIDENCE_PAGE = 24;
+const SOURCE_CHUNK = 4500;
 const subject = (id: string) => ({ kind: 'meeting', id });
 const id = (kind: string) => kind + '_' + randomUUID().replace(/-/g, '');
 const personRef = (meeting: string, account: string) => 'participant_' + createHash('sha256').update(meeting+'\0'+account).digest('hex').slice(0,24);
@@ -19,11 +22,25 @@ export type Relation = 'overlap' | 'complement' | 'tension';
 export type Direction = 'a_to_b' | 'b_to_a';
 type Person = ProjectPerson;
 type Coordinator = { id: string; label: string; team_id: string };
-type Meeting = { id: string; project_id: string; room_id: string; coordinator_id: string; team_id: string | null; meeting_at: number; lookback_days: number; created_at: number; status: 'planned' | 'held' };
-type Work = { id: string; key?: string; title: string; kind: string; owner_id: string | null; team_id: string | null; status: string | null; updated_at: number };
-type Pair = { id: string; item_a: string; item_b: string; relation: Relation; direction: Direction | null; sentence: string; state: string; reviewed_by: string | null; reviewed_at: number | null };
+type Meeting = { id: string; project_id: string; room_id: string; coordinator_id: string; team_id: string | null; meeting_at: number; lookback_days: number; created_at: number; created_by: string; status: 'planned' | 'held'; focus: string | null; operator_brief: string | null; preparation_prompt: string | null; research_brief: string | null; preparation_order: string | null; preparation_attempt: string | null; published_attempt: string | null };
+type Work = { id: string; key?: string; title: string; kind: string; owner_id: string | null; team_id: string | null; team_name: string | null; status: string | null; updated_at: number; archived?: number };
+type EvidenceRead = { search?: string; offset?: number; source?: string; preparation_attempt?: string };
+export type Comparison = {
+  difference: string; impact: string; tradeoff: string; trial: string; success: string;
+  source_a_method?: string; source_a_strength?: string; source_a_limit?: string; source_a_maturity?: string;
+  source_b_method?: string; source_b_strength?: string; source_b_limit?: string; source_b_maturity?: string;
+  decision?: string; references?: string[];
+};
+type Connection = { item_a: string; item_b: string; relation: Relation; direction?: Direction; sentence: string; comparison?: Comparison };
+type Pair = { id: string; item_a: string; item_b: string; relation: Relation; direction: Direction | null; sentence: string; state: string; reviewed_by: string | null; reviewed_at: number | null; comparison: string | null };
 type Step = { id: string; title: string; owner_id: string; target_at: number | null; task_id: string | null; milestone_key: string | null; state: string; task_status?: string };
 export type MeetingDeps = { guard: LeakGuard; db: Db; audit: Audit; keys: Keys; users: OperatorAccounts; teams: Teams; blueprint: Blueprint; connector?: Connector };
+const briefSections = (brief: ResearchBrief) => [
+  ...brief.programmes.flatMap((programme)=>[programme,...programme.lines]),...brief.chain,
+  ...(brief.cases ?? []).flatMap((entry)=>[entry,...entry.views.flatMap((view)=>view.readings.flatMap((reading)=>reading.evidence))]),
+];
+const preparationPrefix = (meeting: string, attempt: string | null) =>
+  'Prepare meeting '+meeting+'.\n'+(attempt ? 'Preparation attempt: '+attempt+'.\n' : '\n');
 
 export class Meetings {
   constructor(private readonly d: MeetingDeps) {}
@@ -31,8 +48,12 @@ export class Meetings {
 
   private wake(agent: string, notice: 'meeting_prepare' | 'meeting_chat', text: string) {
     this.d.keys.notify(agent,notice,text);
+    this.deliver(agent);
+  }
+  private deliver(agent: string) {
     // Use the connector's standard message wake. The room and its text stay on the hub.
-    try { this.d.connector?.deliver(agent,{ notice:'message', from:'operator' }); } catch { /* the notice stays available */ }
+    try { return this.d.connector?.deliver(agent,{ notice:'message', from:'operator' })?.order ?? null; }
+    catch { return null; /* the notice stays available */ }
   }
   private people(project: string, ids?: readonly string[]): Person[] {
     return this.d.users.projectPeople(project,ids).filter((person) => person.components.includes('blueprint'));
@@ -83,53 +104,118 @@ export class Meetings {
     const { human } = this.project(project, actor);
     if (human.role !== 'admin') throw new KeyError('denied', 'Only the operator plans a meeting.');
     const people = this.people(project).map(({ id, name }) => ({ id, name }));
-    return { people, coordinator: this.coordinators(project)[0] ?? null, organizer: human.id };
+    const coordinators = this.coordinators(project);
+    return { people, coordinator: coordinators[0] ?? null, coordinators, organizer: human.id,
+      brief_limit: BRIEF_LIMIT, prompt_limit: PROMPT_LIMIT, preparation_prompt: COMPARISON_PROMPT };
   }
 
-  create(project: string, actor: Actor, input: { people: string[]; meeting_at: number; lookback_days: number; coordinator?: string }) {
+  create(project: string, actor: Actor, input: { people: string[]; meeting_at: number; lookback_days: number; coordinator?: string; focus?: string; operator_brief?: string; preparation_prompt?: string }) {
     const options = this.options(project, actor);
     const people = [...new Set(input.people)];
     if (people.length !== input.people.length || people.length < 2 || !people.includes(options.organizer)
         || !people.every((person) => options.people.some((p) => p.id === person))) throw invalid('Choose at least two distinct project members, including yourself.');
-    const coordinator = options.coordinator;
-    if (!coordinator || (input.coordinator && input.coordinator !== coordinator.id)) throw invalid('The project needs its own coordinator.');
-    const meeting = id('meeting'), room = id('meetingroom'), now = Date.now();
+    if (input.focus && this.d.guard.scan(input.focus)) throw invalid('Remove credentials from the meeting question.');
+    const prompt = input.preparation_prompt ?? COMPARISON_PROMPT;
+    if (/[\uE000\uE001]/u.test(prompt)) throw invalid('Remove private notice delimiters from the prompt.');
+    if (this.d.guard.scan([input.operator_brief ?? '',prompt])) throw invalid('Remove credentials from the brief and prompt.');
+    const coordinator = input.coordinator ? options.coordinators.find((agent)=>agent.id===input.coordinator) : options.coordinator;
+    if (!coordinator) throw invalid('Choose a project coordinator.');
+    const meeting = id('meeting'), room = id('meetingroom'), now = Date.now(), attempt = id('meetingprep');
     tx(this.db, () => {
-      this.db.prepare('INSERT INTO meetings(id,project_id,room_id,meeting_at,lookback_days,coordinator_id,team_id,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(meeting, project, room, input.meeting_at, input.lookback_days, coordinator.id, coordinator.team_id, options.organizer, now);
+      this.db.prepare('INSERT INTO meetings(id,project_id,room_id,meeting_at,lookback_days,coordinator_id,team_id,created_by,created_at,focus,operator_brief,preparation_prompt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(meeting, project, room, input.meeting_at, input.lookback_days, coordinator.id, coordinator.team_id, options.organizer, now, input.focus ?? null, input.operator_brief ?? null, prompt);
       for (const person of people) this.db.prepare('INSERT INTO meeting_people VALUES (?,?)').run(meeting, person);
       this.d.audit.event(actor, 'meeting.created', subject(meeting), { project, people: people.length, coordinator: coordinator.id });
-      this.seedConnections(this.getMeeting(project,meeting));
+      this.queuePreparation(meeting,coordinator.id,prompt,attempt);
     });
-    this.wake(coordinator.id,'meeting_prepare','Prepare meeting '+meeting+'. Use meeting_read to review the shared evidence, then meeting_suggest for proposals. Leave commitments for the participants.');
+    this.sendPreparation(meeting,coordinator.id,attempt);
     return { id: meeting, room_id: room };
   }
 
-  private work(m: Meeting, people: Person[], shareOwner?: string): Work[] {
-    const since = m.meeting_at - m.lookback_days * DAY;
-    const wall = new Set(this.d.blueprint.wallsOf(m.project_id));
-    if(shareOwner && !wall.size) return [];
-    const shared = this.db.prepare('SELECT kind,item_id FROM meeting_shared_items WHERE meeting_id=?').all(m.id) as { kind: string; item_id: string }[];
-    const shares = new Set(shared.map((item) => item.kind + ':' + item.item_id));
-        const maySee = (work: Work, kind: string) => shareOwner
-      ? !!work.team_id && wall.has(work.team_id) && work.owner_id?.split('|')[0] === shareOwner
-      : !work.team_id || !wall.has(work.team_id) || shares.has(kind + ':' + work.id);
-    const rows = this.db.prepare("SELECT i.id,i.key,i.kind,i.title,i.team_id,i.status,i.updated_at,CASE WHEN i.created_by_kind IN ('member','operator') THEN i.created_by_id ELSE a.owner_user_id END owner_id FROM bp_items i LEFT JOIN agents a ON i.created_by_kind='agent' AND i.created_by_id=a.id WHERE i.project_id=? AND i.deleted_at IS NULL AND i.archived=0 AND i.updated_at>=? AND i.kind IN ('paper','claim','finding','hypothesis','milestone') ORDER BY i.updated_at DESC,i.id")
-      .all(m.project_id, since) as Work[];
-    const tasks = people.every((person) => person.components.includes('tasks')) ?
-      this.db.prepare("SELECT task.id,'task' kind,task.title,task.team_id,task.status,task.updated_at,COALESCE(task.origin_owner_id,a.owner_user_id) owner_id FROM tasks task JOIN teams team ON task.team_id=team.id LEFT JOIN agents a ON a.id=COALESCE(task.assignee_agent_id,task.created_by_agent) WHERE team.project_id=? AND task.updated_at>=? AND task.status NOT IN ('discarded','cancelled','backlog') ORDER BY task.updated_at DESC,task.id").all(m.project_id, since) as Work[] : [];
-    return [...rows.filter((work) => maySee(work, 'item')), ...tasks.filter((work) => maySee(work, 'task'))]
-      .map((work) => ({ ...work, owner_id: work.owner_id?.split('|')[0] || null }));
+  private queuePreparation(meeting: string, agent: string, prompt: string, attempt: string) {
+    this.db.prepare('UPDATE meetings SET preparation_attempt=?,preparation_order=NULL WHERE id=?').run(attempt,meeting);
+    this.d.keys.notify(agent,'meeting_prepare',preparationPrefix(meeting,attempt)+
+      'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'+prompt);
+  }
+
+  private sendPreparation(meeting: string, agent: string, attempt: string) {
+    const order = this.deliver(agent);
+    this.db.prepare('UPDATE meetings SET preparation_order=? WHERE id=? AND preparation_attempt=?').run(order ?? '',meeting,attempt);
+  }
+
+  requestBrief(project: string, meeting: string, actor: Actor) {
+    const queued = tx(this.db,()=>{
+      const { m, human } = this.participant(project,meeting,actor);
+      if (human.role !== 'admin') throw denied();
+      if (!this.coordinators(project).some((agent) => agent.id===m.coordinator_id)) throw invalid('The assigned coordinator is unavailable.');
+      const last = this.preparationNotice(m);
+      if (last && Date.now()-last.created_at < 60_000) return null;
+      const attempt = id('meetingprep');
+      this.queuePreparation(m.id,m.coordinator_id,m.preparation_prompt ?? COMPARISON_PROMPT,attempt);
+      return { agent:m.coordinator_id, attempt };
+    });
+    if (queued) this.sendPreparation(meeting,queued.agent,queued.attempt);
+    return { ok: true };
+  }
+
+  private preparationNotice(m: Meeting) {
+    return this.db.prepare("SELECT created_at,delivered_at FROM agent_notices WHERE agent_id=? AND kind='meeting_prepare' AND instr(body,?)=1 ORDER BY seq DESC LIMIT 1")
+      .get(m.coordinator_id,preparationPrefix(m.id,m.preparation_attempt)) as { created_at: number; delivered_at: number | null } | undefined;
+  }
+
+  removePast(project: string, meeting: string, actor: Actor) {
+    const { human } = this.project(project, actor);
+    if (human.role !== 'admin') throw new KeyError('denied', 'Only the operator can delete a meeting.');
+    return tx(this.db, () => {
+      const m = this.getMeeting(project, meeting);
+      if (m.status !== 'held' && m.meeting_at >= Date.now()) throw new KeyError('invalid_state', 'Only past meetings can be deleted.');
+      this.db.prepare('DELETE FROM meetings WHERE id=? AND project_id=?').run(m.id, project);
+      this.d.audit.event(actor, 'meeting.deleted', subject(m.id), { project, meeting_at: m.meeting_at });
+      return { ok: true };
+    });
+  }
+
+  private work(m: Meeting, people: Person[], search = '') {
+    // The human Blueprint reader is project-scoped. Team walls govern agent writes and
+    // instructions, so they do not narrow what the meeting's Blueprint readers can see.
+    // Vault files are resolved separately by Blueprint and are never included here.
+    const rows = this.db.prepare(`SELECT i.id,i.key,i.kind,i.title,i.team_id,t.name team_name,i.status,i.updated_at,i.archived,
+      CASE WHEN i.created_by_kind IN ('member','operator') THEN i.created_by_id ELSE a.owner_user_id END owner_id
+      FROM bp_items i LEFT JOIN agents a ON i.created_by_kind='agent' AND a.id=i.created_by_id LEFT JOIN teams t ON t.id=i.team_id
+      WHERE i.project_id=? AND i.deleted_at IS NULL
+      AND (?='' OR instr(lower(i.key || ' ' || i.title || ' ' || coalesce(i.body,'')),lower(?))>0)
+      ORDER BY i.archived,i.updated_at DESC,i.id`)
+      .all(m.project_id,search,search) as Work[];
+    const tasks = people.length>=2 && people.every((person)=>person.components.includes('tasks'))
+      ? this.db.prepare(`SELECT task.id,'task' kind,task.title,task.team_id,team.name team_name,task.status,task.updated_at,
+        COALESCE(task.origin_owner_id,a.owner_user_id) owner_id FROM tasks task JOIN teams team ON task.team_id=team.id
+        LEFT JOIN agents a ON a.id=COALESCE(task.assignee_agent_id,task.created_by_agent)
+        WHERE team.project_id=? AND (?='' OR instr(lower(task.title || ' ' || coalesce(task.description,'') || ' ' || coalesce(task.summary,'')),lower(?))>0)
+        ORDER BY task.updated_at DESC,task.id`).all(m.project_id,search,search) as Work[] : [];
+    return [...rows,...tasks].map((work)=>({...work,owner_id:work.owner_id?.split('|')[0] || null}));
   }
 
   board(project: string, meeting: string, actor: Actor) {
-    const { m, people, human } = this.participant(project, meeting, actor);
-    return {...this.view(m, people, actor.id), can_share:this.work(m,[human],human.id).length>0};
+    const { m, people, human } = this.participant(project,meeting,actor);
+    const board = this.view(m,people,human.id);
+    return human.role==='admin' ? { ...board, preparation_prompt:m.preparation_prompt ?? COMPARISON_PROMPT,
+      operator_brief:m.operator_brief } : board;
   }
 
-  private view(m: Meeting, people: Person[], human: string | null) {
-    const items = this.work(m, people);
-    const visible = new Set(items.map((item) => item.id));
+  private preparationStatus(m: Meeting) {
+    if (this.preparationNotice(m)?.delivered_at) return 'picked_up';
+    if (!m.preparation_order) return m.preparation_order===null ? 'unconfirmed' : 'failed';
+    const order = this.db.prepare("SELECT state,json_extract(result,'$.code') code FROM pc_actions WHERE id=? AND agent_id=?")
+      .get(m.preparation_order,m.coordinator_id) as {state:string;code:string|null}|undefined;
+    if (order?.state==='failed' && order.code==='chat_in_use') return 'chat_in_use';
+    if (order?.state==='failed' || order?.state==='expired') return 'failed';
+    return 'waiting';
+  }
+
+  private view(m: Meeting, people: Person[], human: string | null, items = this.work(m,people)) {
+    const participantIds = new Set(people.map((person)=>person.id));
+    const accessible = new Set(items.map((item)=>item.id));
+    const visible = new Map(items.filter((item)=>item.owner_id && participantIds.has(item.owner_id)).map((item) => [item.id,item.owner_id]));
     const pairs = this.db.prepare('SELECT * FROM meeting_connections WHERE meeting_id=? ORDER BY id').all(m.id) as Pair[];
     // Named columns: who confirmed a step is an account id, and the board shows pseudonyms and names only.
     const steps = (meeting: string) => this.db.prepare('SELECT s.id,s.meeting_id,s.title,s.owner_id,s.target_at,s.task_id,s.milestone_key,s.state,s.reviewed_at,t.status task_status FROM meeting_steps s LEFT JOIN tasks t ON t.id=s.task_id WHERE s.meeting_id=? ORDER BY s.id').all(meeting) as Step[];
@@ -137,14 +223,31 @@ export class Meetings {
     const coordinator = this.coordinators(m.project_id).find((agent) => agent.id === m.coordinator_id);
     const author = (account: string | null) => people.find((person) => person.id === account);
     const showStep = (step: Step) => ({ ...step, owner_id: personRef(m.id,step.owner_id), owner_name: author(step.owner_id)?.name ?? 'A participant' });
+    const participants = people.map(({ id, name }) => ({ id: personRef(m.id,id), name }));
+    const { created_by, operator_brief, preparation_prompt, research_brief, preparation_order, preparation_attempt, published_attempt, ...meeting } = m;
+    const prepared = research_brief ? JSON.parse(research_brief) as ResearchBrief : null;
+    const roster = new Set(participants.map(({id})=>id));
+    const readableBrief = prepared && prepared.programmes.length===roster.size
+      && prepared.programmes.every(({participant})=>roster.has(participant))
+      && briefSections(prepared).every(({references})=>references.every((ref)=>accessible.has(ref))) ? prepared : null;
     return {
-      meeting: { ...m, created_by: undefined }, people: people.map(({ id, name }) => ({ id: personRef(m.id,id), name })), coordinator: coordinator ? { id: coordinator.id, label: coordinator.label } : null,
-      items: items.map((item) => ({ ...item, owner_id: item.owner_id ? personRef(m.id,item.owner_id) : null })),
-      connections: pairs.filter((pair) => visible.has(pair.item_a) && visible.has(pair.item_b))
-        .map(({reviewed_by,...pair}) => ({ ...pair, reviewed_by: author(reviewed_by)?.name ?? null })),
+      meeting, people: participants, coordinator: coordinator ? { id: coordinator.id, label: coordinator.label } : null,
+      research_brief: readableBrief,
+      items: items.map((item) => this.publicWork(m,item)),
+      preparation: this.preparationStatus(m),
+      connections: pairs.flatMap(({reviewed_by,comparison,...pair})=>{
+        if (!visible.has(pair.item_a) || !visible.has(pair.item_b) || visible.get(pair.item_a) === visible.get(pair.item_b)) return [];
+        const detail = comparison ? JSON.parse(comparison) as Comparison : null;
+        if (detail?.references?.some((ref)=>!accessible.has(ref))) return [];
+        return [{...pair,comparison:detail,reviewed_by:author(reviewed_by)?.name ?? null}];
+      }),
       steps: steps(m.id).map(showStep),
       previous: previous ? { ...previous, steps: steps(previous.id).filter((step) => step.state === 'confirmed').map(showStep) } : null,
     };
+  }
+
+  private publicWork(m: Meeting, item: Work) {
+    return { ...item, owner_id:item.owner_id ? personRef(m.id,item.owner_id) : null };
   }
 
   private agentMeeting(agent: string, meeting: string): {m:Meeting;people:Person[]} {
@@ -155,14 +258,90 @@ export class Meetings {
     return {m,people};
   }
 
-  readByCoordinator(agent:string, meeting?:string, after = 0) {
+  readByCoordinator(agent:string, meeting?:string, after = 0, request: EvidenceRead = {}) {
     if (!meeting) {
+      if (request.preparation_attempt) throw invalid('Choose the meeting named in the preparation notice.');
       const assigned = this.db.prepare('SELECT * FROM meetings WHERE coordinator_id=? ORDER BY meeting_at DESC,id LIMIT 100').all(agent) as Meeting[];
       return { meetings: assigned.filter((m)=>this.coordinators(m.project_id).some((coordinator)=>coordinator.id===agent) && this.peopleFor(m).length>=2)
         .map(({id,project_id,meeting_at})=>({id,project_id,meeting_at})) };
     }
     const {m,people} = this.agentMeeting(agent,meeting);
-    return { ...this.view(m,people,null), messages:this.readMessages(m.id,after), trust:'L2' };
+    if (request.preparation_attempt && request.preparation_attempt!==m.preparation_attempt) throw this.supersededPreparation();
+    const offset = request.offset ?? 0;
+    if (request.source) return this.readEvidence(m,people,request.source,offset);
+    const items = this.work(m,people,request.search?.trim());
+    const next_offset = offset + EVIDENCE_PAGE < items.length ? offset + EVIDENCE_PAGE : null;
+    const page = items.slice(offset,offset+EVIDENCE_PAGE).map((item)=>this.publicWork(m,item));
+    const evidence = { items:page,next_offset };
+    if (offset || request.search) return { ...evidence,trust:'L2' };
+    const brief = this.view(m,people,null,items);
+    return { ...brief,...evidence,operator_brief:m.operator_brief,preparation_prompt:m.preparation_prompt ?? COMPARISON_PROMPT,
+      preparation_pending:!m.research_brief || m.published_attempt!==m.preparation_attempt,
+      messages:this.readMessages(m.id,after,10),trust:'L2' };
+  }
+
+  private readEvidence(m: Meeting, people: Person[], ref: string, offset: number) {
+    const items = this.work(m,people);
+    const item = items.find((source)=>source.key===ref || source.id===ref);
+    if (!item) throw new KeyError('not_found','This source is unavailable.');
+    const sql = item.kind==='task'
+      ? "SELECT substr(coalesce(description,'') || char(10) || coalesce(summary,''),?,?) text FROM tasks WHERE id=?"
+      : "SELECT substr(coalesce(body,''),?,?) text FROM bp_items WHERE id=?";
+    const {text} = this.db.prepare(sql).get(offset+1,SOURCE_CHUNK+1,item.id) as {text:string};
+    const chars = Array.from(text);
+    const next_offset = chars.length>SOURCE_CHUNK ? offset+SOURCE_CHUNK : null;
+    const links = item.key && !offset ? this.db.prepare(`SELECT l.from_key,l.to_key,l.rel FROM bp_links l
+      JOIN bp_items a ON a.project_id=l.project_id AND a.key=l.from_key AND a.deleted_at IS NULL
+      JOIN bp_items b ON b.project_id=l.project_id AND b.key=l.to_key AND b.deleted_at IS NULL
+      WHERE l.project_id=? AND (l.from_key=? OR l.to_key=?) ORDER BY l.from_key,l.to_key,l.rel LIMIT 40`)
+      .all(m.project_id,item.key,item.key) : [];
+    return { source:this.publicWork(m,item),text:chars.slice(0,SOURCE_CHUNK).join(''),next_offset,links,trust:'L2' };
+  }
+
+  private supersededPreparation() {
+    return new KeyError('invalid_state','This preparation attempt is no longer current. Use the latest preparation notice.');
+  }
+
+  publishBrief(agent: string, meeting: string, brief: ResearchBrief, attempt?: string) {
+    return tx(this.db,()=>this.publishCurrentBrief(agent,meeting,brief,attempt ?? null));
+  }
+
+  private publishCurrentBrief(agent: string, meeting: string, brief: ResearchBrief, attempt: string | null) {
+    const {m,people} = this.agentMeeting(agent,meeting);
+    if (attempt!==m.preparation_attempt) throw this.supersededPreparation();
+    const participants = new Set(people.map(({id})=>personRef(meeting,id)));
+    if (brief.programmes.length!==participants.size || !brief.programmes.every(({participant})=>participants.delete(participant))) {
+      throw invalid('Include each meeting participant once.');
+    }
+    const roster = new Set(brief.programmes.map(({participant})=>participant));
+    for (const entry of brief.cases ?? []) for (const view of entry.views) {
+      const compared = new Set(view.readings.map(({participant})=>participant));
+      if (compared.size!==view.readings.length || view.readings.some(({participant})=>!roster.has(participant))) {
+        throw invalid('Each case view must compare distinct meeting participants.');
+      }
+    }
+    if (JSON.stringify(brief).length>55_000) throw invalid('Shorten the brief before publishing it.');
+    if (this.d.guard.scan(brief)) throw invalid('Remove credentials from the brief.');
+    const ids = new Map<string,string>();
+    for (const item of this.work(m,people)) {
+      ids.set(item.id,item.id);
+      if (item.key) ids.set(item.key,item.id);
+    }
+    for (const section of briefSections(brief)) {
+      section.references = [...new Set(section.references.map((ref)=>{
+        const id = ids.get(ref);
+        if (!id) throw invalid('Use only sources available to this meeting.');
+        return id;
+      }))];
+    }
+    const document = JSON.stringify(brief);
+    if (m.research_brief && m.published_attempt===attempt) {
+      if (m.research_brief===document) return { ok:true };
+      throw new KeyError('invalid_state','This attempt already published a brief. Ask the operator to send a new request to replace it.');
+    }
+    this.db.prepare('UPDATE meetings SET research_brief=?,published_attempt=? WHERE id=?').run(document,attempt,meeting);
+    this.d.audit.event({kind:'agent',id:agent},'meeting.prepared',subject(meeting),{programmes:brief.programmes.length, attempt});
+    return { ok:true };
   }
 
   private insertPair(m:Meeting,a:string,b:string,relation:Relation,direction:Direction|null,sentence:string) {
@@ -174,41 +353,15 @@ export class Meetings {
     return { id:existing, inserted:!!state.changes };
   }
 
-  private seedConnections(m:Meeting) {
-    const items = new Map(this.work(m,this.peopleFor(m)).filter((item)=>item.key).map((item)=>[item.key,item]));
-    const links = this.db.prepare("SELECT from_key,to_key,rel FROM bp_links WHERE project_id=? AND rel IN ('evidence','studies','threatens','contradicts') ORDER BY from_key,to_key,rel")
-      .all(m.project_id) as {from_key:string;to_key:string;rel:string}[];
-    let found = 0;
-    for (const link of links) {
-      const a=items.get(link.from_key), b=items.get(link.to_key);
-      if(!a?.owner_id || !b?.owner_id || a.owner_id===b.owner_id || a.id===b.id) continue;
-      const tension = link.rel==='threatens' || link.rel==='contradicts';
-      const result = this.insertPair(m,a.id,b.id,tension?'tension':'complement',tension?null:'a_to_b',
-        tension ? 'The Blueprint links these items as a point of tension.' : 'The Blueprint links one item as evidence for the other.');
-      if (result.inserted) found++;
-      if(found>=20) break;
-    }
-    if(found) this.d.audit.event({kind:'system',id:null},'meeting.prepared',subject(m.id),{suggestions:found});
-  }
-
   suggest(agent:string, meeting:string, input:{
-    connection?:{item_a:string;item_b:string;relation:Relation;direction?:Direction;sentence:string};
+    connection?:Connection;
     step?:{title:string;owner:string;target_at?:number};
   }) {
     const {m,people} = this.agentMeeting(agent,meeting);
     const actor:Actor = {kind:'agent',id:agent};
     if(!!input.connection===!!input.step) throw invalid('Choose one connection or one joint step.');
     return tx(this.db,()=>{
-      if (input.connection) {
-        const {item_a,item_b,relation,direction,sentence}=input.connection;
-        const visible=this.work(m,people), a=visible.find((item)=>item.id===item_a), b=visible.find((item)=>item.id===item_b);
-        if (!a?.owner_id || !b?.owner_id || a.owner_id===b.owner_id || a.id===b.id) throw invalid('Choose two visible sources from different participants.');
-        if ((relation==='complement')!==!!direction) throw invalid('Set a direction only for a complement.');
-        if (this.d.guard.scan(sentence)) throw invalid('Remove credentials from the suggestion.');
-        const result=this.insertPair(m,a.id,b.id,relation,direction ?? null,sentence);
-        if(result.inserted) this.d.audit.event(actor,'meeting.connection_suggested',subject(m.id),{connection:result.id,relation});
-        return { id:result.id, state:'suggested' };
-      }
+      if (input.connection) return this.saveConnection(m,people,actor,input.connection);
       const step=input.step!;
       const owner=people.find((person)=>personRef(m.id,person.id)===step.owner);
       if(!owner || this.d.guard.scan(step.title)) throw invalid('Choose a participant and enter a safe step title.');
@@ -219,13 +372,46 @@ export class Meetings {
     });
   }
 
+  prepareConnection(project: string, meeting: string, actor: Actor, connection: Connection) {
+    const {m,people,human} = this.participant(project,meeting,actor);
+    if (human.role !== 'admin') throw denied();
+    return tx(this.db,()=>this.saveConnection(m,people,actor,connection));
+  }
+
+  private saveConnection(m: Meeting, people: Person[], actor: Actor, connection: Connection) {
+    const { item_a,item_b,relation,direction,sentence,comparison } = connection;
+    const visible=this.work(m,people), a=visible.find((item)=>item.id===item_a), b=visible.find((item)=>item.id===item_b);
+    if (!a || !b || a.id===b.id || !people.some((person)=>person.id===a.owner_id) || !people.some((person)=>person.id===b.owner_id) || a.owner_id===b.owner_id) {
+      throw invalid('Choose two visible sources from different participants.');
+    }
+    if ((relation==='complement')!==!!direction) throw invalid('Set a direction only for a complement.');
+    if ([sentence,...Object.values(comparison ?? {})].some((part)=>typeof part==='string' && this.d.guard.scan(part))) throw invalid('Remove credentials from the suggestion.');
+    const references = [...new Set(comparison?.references)].filter((ref)=>ref!==a.id && ref!==b.id);
+    if (references.some((ref)=>!visible.some((item)=>item.id===ref))) throw invalid('Choose supporting sources visible to the participants.');
+    const result=this.insertPair(m,a.id,b.id,relation,direction ?? null,sentence);
+    const orderMatches = a.id<b.id;
+    const storedDirection = direction && !orderMatches ? (direction==='a_to_b'?'b_to_a':'a_to_b') : direction;
+    const detail = comparison && { ...comparison, references:references.length ? references : undefined };
+    if (comparison && detail && !orderMatches) {
+      for (const field of ['method','strength','limit','maturity'] as const) {
+        detail[`source_a_${field}`] = comparison[`source_b_${field}`];
+        detail[`source_b_${field}`] = comparison[`source_a_${field}`];
+      }
+    }
+    const updated = comparison && this.db.prepare("UPDATE meeting_connections SET comparison=?,sentence=?,relation=?,direction=? WHERE id=? AND state='suggested'")
+      .run(JSON.stringify(detail),sentence,relation,storedDirection ?? null,result.id).changes;
+    if (result.inserted || updated) this.d.audit.event(actor,'meeting.connection_suggested',subject(m.id),{connection:result.id,relation});
+    const saved=this.db.prepare('SELECT state FROM meeting_connections WHERE id=?').get(result.id) as {state:string};
+    return { id:result.id,state:saved.state };
+  }
+
   coordinatorSay(agent:string, meeting:string, input:{text:string;client_id:string}) {
     return this.postMessage(this.agentMeeting(agent,meeting).m,{kind:'agent',id:agent},input);
   }
 
-  private readMessages(meeting: string, after: number) {
-    return this.db.prepare("SELECT c.seq,c.body,c.created_at,c.agent_id,COALESCE(NULLIF(u.display_name,''),u.username,a.label,'Former participant') sender FROM meeting_messages c LEFT JOIN admin_users u ON u.id=c.user_id LEFT JOIN agents a ON a.id=c.agent_id WHERE c.meeting_id=? AND c.seq>? ORDER BY c.seq LIMIT 100")
-      .all(meeting,after) as { seq:number;body:string;created_at:number;agent_id:string|null;sender:string }[];
+  private readMessages(meeting: string, after: number, limit = 100) {
+    return this.db.prepare("SELECT c.seq,c.body,c.created_at,c.agent_id,COALESCE(NULLIF(u.display_name,''),u.username,a.label,'Former participant') sender FROM meeting_messages c LEFT JOIN admin_users u ON u.id=c.user_id LEFT JOIN agents a ON a.id=c.agent_id WHERE c.meeting_id=? AND c.seq>? ORDER BY c.seq LIMIT ?")
+      .all(meeting,after,limit) as { seq:number;body:string;created_at:number;agent_id:string|null;sender:string }[];
   }
 
   messages(project: string, meeting: string, actor: Actor, after = 0) {
@@ -258,34 +444,16 @@ export class Meetings {
     return result;
   }
 
-  shares(project: string, meeting: string, actor: Actor) {
-    const { m, human } = this.participant(project,meeting,actor);
-    const recorded = new Set((this.db.prepare('SELECT kind,item_id FROM meeting_shared_items WHERE meeting_id=? AND shared_by=?')
-      .all(m.id,human.id) as {kind:string;item_id:string}[]).map((x)=>x.kind+':'+x.item_id));
-    return {items:this.work(m,[human],human.id).map(({id,kind,title})=>{
-      const type=kind==='task'?'task':'item';
-      return {id,title,kind:type,on:recorded.has(type+':'+id)};
-    })};
-  }
-  share(project: string, meeting: string, actor: Actor, input: { kind: 'item' | 'task'; item: string; on: boolean }) {
-    const { m, human } = this.participant(project, meeting, actor);
-    const sql = input.kind === 'item'
-      ? "SELECT i.team_id,CASE WHEN i.created_by_kind IN ('operator','member') THEN i.created_by_id ELSE a.owner_user_id END owner_id FROM bp_items i LEFT JOIN agents a ON a.id=i.created_by_id WHERE i.project_id=? AND i.id=? AND i.deleted_at IS NULL AND i.archived=0"
-      : 'SELECT t.team_id,COALESCE(t.origin_owner_id,a.owner_user_id) owner_id FROM tasks t JOIN teams tm ON tm.id=t.team_id LEFT JOIN agents a ON a.id=COALESCE(t.assignee_agent_id,t.created_by_agent) WHERE tm.project_id=? AND t.id=?';
-    const work = this.db.prepare(sql).get(project,input.item) as { team_id: string | null; owner_id: string | null } | undefined;
-    if (!work || work.owner_id?.split('|')[0] !== human.id || !work.team_id || !this.d.blueprint.wallsOf(project).includes(work.team_id)) throw denied();
-    tx(this.db, () => {
-      if (input.on) this.db.prepare('INSERT OR IGNORE INTO meeting_shared_items VALUES (?,?,?,?)').run(m.id,input.kind,input.item,human.id);
-      else this.db.prepare('DELETE FROM meeting_shared_items WHERE meeting_id=? AND kind=? AND item_id=? AND shared_by=?').run(m.id,input.kind,input.item,human.id);
-      this.d.audit.event(actor, 'meeting.source_shared', subject(m.id), { kind: input.kind, item: input.item, shared: input.on });
-    });
-  }
-
   reviewPair(project: string, meeting: string, pairId: string, actor: Actor, decision: { action: 'confirm' | 'dismiss' | 'change'; relation?: Relation; direction?: Direction }) {
     const { m, people, human } = this.participant(project,meeting,actor);
     const pair = this.db.prepare('SELECT * FROM meeting_connections WHERE meeting_id=? AND id=?').get(m.id,pairId) as Pair | undefined;
-    const work = new Set(this.work(m,people).map((item) => item.id));
-    if (!pair || !work.has(pair.item_a) || !work.has(pair.item_b)) throw denied();
+    if (!pair) throw denied();
+    const work = new Map(this.work(m,people).map((item) => [item.id,item]));
+    const participants = new Set(people.map((person) => person.id));
+    const a = work.get(pair.item_a), b = work.get(pair.item_b);
+    const comparison = pair.comparison ? JSON.parse(pair.comparison) as Comparison : null;
+    if (!a?.owner_id || !b?.owner_id || a.owner_id === b.owner_id || !participants.has(a.owner_id) || !participants.has(b.owner_id)
+        || comparison?.references?.some((ref) => !work.has(ref))) throw denied();
     const relation = decision.action === 'change' ? decision.relation : pair.relation;
     const direction = relation === 'complement' ? (decision.action === 'change' ? decision.direction : pair.direction) : null;
     if (!relation || (relation === 'complement' && !direction)) throw invalid('Choose a direction for a complement.');

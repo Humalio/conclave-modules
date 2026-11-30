@@ -79,7 +79,7 @@ describe('console: users without setup links', () => {
 
   it('shows the date a password was set', () => {
     expect(users).toContain('const pwAt = u.password_changed_at || null;');
-    expect(users).toContain('Password set ${esc(dt(pwAt))}');
+    expect(users).toContain("['Password set', esc(dt(pwAt))]");
   });
 
   it('names only the teams of the current project in its Needs you', () => {

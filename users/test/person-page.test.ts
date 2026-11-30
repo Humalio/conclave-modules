@@ -41,12 +41,12 @@ describe('the access row of a project', () => {
 });
 
 describe('the person page keeps everything it showed', () => {
-  it('has one header line with username, role, organisation, access end, last sign-in and two-factor', () => {
-    for (const s of ['esc(u.username)', 'Collaborator · colleague', 'u.org', 'Access ends', 'u.expired', 'Last sign-in', 'Two-factor required, not set up', 'id="usEd"']) expect(view, s).toContain(s);
-    expect(view).not.toContain("kd('Account'");
+  it('labels the account facts and edits them inline', () => {
+    for (const s of ['esc(u.username)', 'Collaborator · colleague', 'u.org', 'Access ends', 'u.expired', 'Last sign-in', 'Required, setup pending', 'id="usEd"', 'id="usProfileForm"']) expect(view, s).toContain(s);
+    expect(view).toContain("kd('Account'");
   });
-  it('keeps the menu, Owns agents with Hand on, Decides for, the danger zone and the admin note', () => {
-    for (const s of ["label: 'Reset password'", "label: 'Disable user'", "label: 'Enable user'", 'Owns agents', 'id="usHo"', 'Decides for', "kd('Danger zone')", 'Admins see every project']) expect(view, s).toContain(s);
+  it('keeps the menu, Owns agents with Hand on, Decides for and the danger zone', () => {
+    for (const s of ["label: 'Reset password'", "label: 'Disable user'", "label: 'Enable user'", 'Owns agents', 'id="usHo"', 'Decides for', "kd('Danger zone')"]) expect(view, s).toContain(s);
   });
   it('keeps the danger zone as the last card of the right column', () => expect(view).toMatch(/kd-col">\$\{owns\}\$\{danger\}<\/div>/));
   it('has one row per project and Shared folders as a row, each opening its own screen', () => {
@@ -132,6 +132,35 @@ describe('what Save sends', () => {
 });
 
 describe('leaving with unsaved changes', () => {
+  it('protects an inline profile draft and clears it after cancel or save', async () => {
+    type Guard = { dirty: () => boolean };
+    let guard: Guard | null = null, name = 'Casey', saved!: Promise<unknown>;
+    const form = {hidden:true,replaceChildren(){},onsubmit:(_:unknown)=>{}};
+    const edit = {hidden:false,focus(){}}, cancel = {disabled:false,onclick(){}};
+    const nodes = { '#usProfileForm':form, '#usProfileFacts':{hidden:false}, '#usEd':edit, '#usGo':{disabled:false},
+      '#usN':{focus(){}}, '#usErr':{textContent:''}, '#usEditCancel':cancel };
+    const requested: unknown[] = [];
+    const editProfile = new Function('$', 'usFields', 'usWire', 'leaveGuard', 'run', 'api', 'toast', 'openD',
+      at('function usEdit(', '/* One extra click') + '\nreturn usEdit;')(
+        (selector:keyof typeof nodes)=>nodes[selector], ()=>'', ()=>()=>({display_name:name}),
+        (value:Guard|null)=>{guard=value;}, (fn:()=>Promise<unknown>)=>{saved=fn();},
+        async (...args:unknown[])=>{requested.push(args);}, ()=>{}, ()=>{});
+    editProfile({id:'casey'});
+    const dirty = () => guard?.dirty();
+    expect(dirty()).toBe(false);
+    name='New name';
+    expect(dirty()).toBe(true);
+    cancel.onclick();
+    expect(guard).toBeNull();
+    name='Casey';
+    editProfile({id:'casey'});
+    name='Saved name';
+    form.onsubmit({preventDefault(){}});
+    await saved;
+    expect(requested).toEqual([['/users/casey','PATCH',{display_name:'Saved name'}]]);
+    expect(guard).toBeNull();
+  });
+
   it('registers the screen as a draft and clears it on save', () => {
     expect(screen).toContain('leaveGuard({ el: box, dirty, hash: null });');
     expect(app).toContain("leaveGuard(null); toast('Shared folders saved'); openD('user', u.id, true);");
@@ -170,7 +199,9 @@ describe('leaving with unsaved changes', () => {
   });
 });
 
-it('a person who is not an admin has no empty "Decides for" card', () => {
-    expect(users).toContain("const dec = !u.decider_teams.length && u.role !== 'admin' ? ''");
-    expect(users).not.toContain('Not a decider for any team');
+it('omits Projects and Decides for on admin profiles and hides empty decider lists', () => {
+    expect(view).toContain("const access = u.role === 'admin' ? ''");
+    expect(view).toContain("const dec = u.role === 'admin' || !u.decider_teams.length ? ''");
+    expect(view).not.toContain('Admins see every project');
+    expect(view).not.toContain('Admins decide for every team');
   });

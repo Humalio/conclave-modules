@@ -48,7 +48,7 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
     return {
       t: `${ic('user')}Users <span class="n">${U.list.length}</span>`,
       a: `<button class="btn sm pri" id="usAdd">${ic('plus')}Grant access</button>`,
-      b: vtools(`<div class="seg" id="usF" role="group" aria-label="Show users">${UF_SEG.map(([v, l, fn]) => `<button type="button" data-f="${v}" class="${UF.f === v ? 'on' : ''}" aria-pressed="${UF.f === v}">${l}<span class="only-d"> · ${U.list.filter(fn).length}</span></button>`).join('')}</div>
+      b: vtools(`<div class="seg" id="usF" role="group" aria-label="Show users">${UF_SEG.map(([v, l, fn]) => `<button type="button" data-f="${v}" class="${UF.f === v ? 'on' : ''}" aria-pressed="${UF.f === v}">${l} <span class="tabn only-d">${U.list.filter(fn).length}</span></button>`).join('')}</div>
         <div class="srch pc-q">${ic('search')}<input class="inp" id="usQ" type="search" placeholder="Search users, organisations, projects" aria-label="Search users" value="${esc(UF.q)}" autocomplete="off"></div>`)
         + `<div class="pcard pc-card" id="usL">${usList()}</div><div class="actionbar only-m"><button type="button" class="btn pri" id="usAddM">${ic('plus')}Grant access</button></div>`,
       after() {
@@ -154,8 +154,9 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
         toast(`${r.agents === 1 ? '1 agent' : `${r.agents} agents`} now belong to ${ownLabel(L.find((x) => x.id === to))}`); re(); return null;
       } });
     });
-    const owns = OWNED.length ? `<div class="pcard kd-card">${kd(`Owns agents · ${OWNED.length}`, `<button type="button" class="btn sm" id="usHo">Hand on</button>`)}
-      ${OWNED.map((a) => row({ one: true, lead: ic('bot'), title: a.label + (a.archived ? ' · archived' : '') })).join('')}</div>` : '';
+    const owns = OWNED.length ? `<section class="pcard kd-card">${kd(`Owns agents · ${OWNED.length}`, `<button type="button" class="btn sm" id="usHo">Hand on</button>`)}
+      ${OWNED.length > 6 ? `<label class="fld us-agent-search"><span class="vlabel">Find an owned agent</span><input class="inp" type="search" id="usAgentSearch" autocomplete="off"></label>` : ''}
+      <div class="us-agent-grid" id="usAgentGrid"></div><button type="button" class="btn sm" id="usAgentMore" aria-controls="usAgentGrid" hidden></button></section>` : '';
     const doReset = (anchor) => fbSheet({ title: 'Reset password', anchor, label: 'Reset password', tone: 'bad', dismiss: 'Keep password',
       fields: `<p class="hint">Signs ${esc(muName(u))} out everywhere. Shown once.</p>`,
       onGo: async () => { const r = await post(`/users/${encodeURIComponent(id)}/reset-password`); setTimeout(() => run(async () => { await re(); toast('Password reset'); usPwSheet(r.password, u, 'New password'); })); } }); // after fbSheet closes its own sheet
@@ -166,23 +167,28 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
       body: `<p class="hint">Removes ${esc(muName(u))}'s authenticator and signs them out everywhere. ${after2fa}${on ? ' If someone else set it up, reset their password first.' : ''}</p><p class="hint">Also check their PCs and invites, and <a href="${esc(routeOf('log', audBy(id, u.role !== 'admin')))}" target="_blank" rel="noopener" title="Opens Audit in a new tab">review what they decided</a>.</p>`,
       go: (proof) => post(`/users/${encodeURIComponent(id)}/reset-totp`, proof), onDone: () => run(async () => { await re(); toast('Two-factor reset'); }) });
     const tm = (tid) => teams().find((t) => t.id === tid);
-    // One line says who this is: status, username, role, organisation, access end, last sign-in and two-factor (the Account card is gone).
     const pwAt = u.password_changed_at || null; // null for a password set before the hub recorded the date
-    const hdParts = [pill(sl, stn), `<span class="mono">${esc(u.username)}</span>`, u.role === 'admin' ? 'Admin' : u.external ? 'Collaborator · external partner' : 'Collaborator · colleague', u.org ? esc(u.org) : '',
-      u.expires_at ? `Access ends ${esc(dt(u.expires_at))}${u.expired ? ' ' + pill('Expired', 'idle') : ''}` : 'No end date',
-      u.last_login_at ? `Last sign-in ${esc(dt(u.last_login_at))}` : 'Never signed in',
-      u.password_set && pwAt ? `Password set ${esc(dt(pwAt))}` : '',
-      u.totp_enrolled ? `Two-factor ${pill('On', 'ok')}` : u.totp_required ? pill('Two-factor required, not set up', 'warn') : 'Two-factor off'].filter(Boolean);
-    const head = `<div class="pcard kd-card us-head">${hdParts.map((x) => `<span class="us-h">${x}</span>`).join('')}<span class="grow"></span><button type="button" class="btn sm" id="usEd">${ic('edit')}Edit</button></div>`;
-    const dec = !u.decider_teams.length && u.role !== 'admin' ? '' : `<div class="pcard kd-card">${kd(`Decides for${u.decider_teams.length ? ` · ${u.decider_teams.length}` : ''}`, info('Name deciders on a team\'s page. A decider needs access to the team\'s project.'))}
-      ${u.decider_teams.map((tid) => { const t = tm(tid); return row({ one: true, lead: ic('team'), title: t ? t.name : tid, chev: true, attrs: { 'data-team': tid, 'aria-label': `Open team ${t ? t.name : tid}` } }); }).join('') || none('team', 'Admins decide for every team without a decider')}</div>`;
+    const facts = [
+      ['Username', `<span class="mono">${esc(u.username)}</span>`],
+      ['Role', u.role === 'admin' ? 'Admin' : u.external ? 'Collaborator · external partner' : 'Collaborator · colleague'],
+      ['Last sign-in', u.last_login_at ? esc(dt(u.last_login_at)) : 'Never'],
+      ['Two-factor', u.totp_enrolled ? pill('On', 'ok') : u.totp_required ? pill('Required, setup pending', 'warn') : 'Off'],
+      ...(u.expires_at ? [['Access ends', esc(dt(u.expires_at)) + (u.expired ? ' ' + pill('Expired', 'idle') : '')]] : []),
+      ...(u.org ? [['Organisation', esc(u.org)]] : []),
+      ...(u.password_set && pwAt ? [['Password set', esc(dt(pwAt))]] : []),
+    ];
+    const head = `<section class="pcard kd-card us-profile-card">${kd('Account', `${pill(sl, stn)}<button type="button" class="btn sm" id="usEd" aria-controls="usProfileForm">${ic('edit')}Edit</button>`)}
+      <dl class="us-profile-facts" id="usProfileFacts">${facts.map(([label,value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+      <form class="us-profile-form" id="usProfileForm" hidden novalidate></form></section>`;
+    const dec = u.role === 'admin' || !u.decider_teams.length ? '' : `<div class="pcard kd-card">${kd(`Decides for · ${u.decider_teams.length}`, info('Name deciders on a team\'s page. A decider needs access to the team\'s project.'))}
+      ${u.decider_teams.map((tid) => { const t = tm(tid); return row({ one: true, lead: ic('team'), title: t ? t.name : tid, chev: true, attrs: { 'data-team': tid, 'aria-label': `Open team ${t ? t.name : tid}` } }); }).join('')}</div>`;
     const danger = self ? '' : `<div class="pcard kd-card kd-danger only-d">${kd('Danger zone')}
       ${on ? dz('key', 'Reset password', 'A new password, shown once. Their sessions end.', '<button type="button" class="btn sm" id="usPw">Reset password</button>') : ''}
       ${can2fa ? dz('shield', 'Reset two-factor', `Their sessions end. ${u.totp_required ? 'They set it up again at sign-in.' : after2fa}`,'<button type="button" class="btn sm" id="us2fa">Reset two-factor</button>') : ''}
       ${on ? dz('ban', 'Disable user', 'They are signed out and cannot sign in until you enable them.', '<button type="button" class="btn sm" id="usSt">Disable user</button>')
         : dz('play', 'Enable user', 'They can sign in again.', '<button type="button" class="btn sm" id="usSt">Enable user</button>')}</div>
       <p class="hint only-m kd-hint">${on ? (can2fa ? 'Reset password, Reset two-factor and Disable are' : 'Reset password and Disable are') : can2fa ? 'Reset two-factor and Enable are' : 'Enable is'} in ⋯.</p>`;
-    const access = u.role === 'admin' ? `<div class="pcard kd-card">${kd('Projects')}${vnote('Admins see every project. Grants are for collaborators.')}</div>`
+    const access = u.role === 'admin' ? ''
       : `<div class="pcard kd-card" id="usAcc">${kd(`Access · ${u.grants.length}`, `${info('One row per project: how they work, what they see and their agents. Click a row to open its screen. Blueprint is always on.')}<span class="grow"></span><select class="sel" id="usGAdd" aria-label="Add a project"></select>`)}<div id="usNotes"></div><div id="usG" class="us-rows"></div>
         <button type="button" class="us-pr us-pf" id="usFRow" data-sf aria-label="Shared folders"><span class="us-pr-n"><b>Shared folders</b></span><span class="us-pr-h"></span><span class="us-pr-s" id="usFSum">${esc(usFolderRow(u.folder_grants || []))}</span>${ic('chev')}</button></div>`;
     return {
@@ -192,9 +198,25 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
         self || !on ? null : { label: 'Reset password', icon: 'key', fn: () => doReset(null) },
         can2fa ? { label: 'Reset two-factor', icon: 'shield', fn: () => doReset2fa(null) } : null,
         self ? null : on ? { label: 'Disable user', icon: 'ban', bad: true, confirm: 'Tap again: they are signed out', fn: doStatus } : { label: 'Enable user', icon: 'play', confirm: 'Tap again: they can sign in', fn: doStatus }] },
-      b: `${head}<div class="kd-grid"><div class="kd-col">${access}${dec}</div><div class="kd-col">${owns}${danger}</div></div>`,
+      b: `${head}${u.role === 'admin' ? `<div class="kd-col">${owns}${danger}</div>` : `<div class="kd-grid"><div class="kd-col">${access}${dec}</div><div class="kd-col">${owns}${danger}</div></div>`}`,
       after() {
-        $('#usEd').onclick = (e) => usEdit(u, e.currentTarget);
+        $('#usEd').onclick = () => usEdit(u);
+        if (OWNED.length) {
+          const grid = $('#usAgentGrid'), search = $('#usAgentSearch'), more = $('#usAgentMore');
+          let expanded = false;
+          const show = () => {
+            const q = search?.value.trim().toLowerCase() || '';
+            const matches = q ? OWNED.filter((a) => a.label.toLowerCase().includes(q)) : OWNED;
+            grid.innerHTML = (expanded || q ? matches : matches.slice(0, 6)).map((a) =>
+              `<a class="us-agent-link" href="${esc(routeOf('ses', a.id))}" data-ses="${esc(a.id)}">${ic('bot')}<span>${esc(a.label)}${a.archived ? ' · archived' : ''}</span></a>`).join('') || none('search', 'No agents match');
+            more.hidden = Boolean(q) || OWNED.length <= 6;
+            more.textContent = expanded ? 'Show fewer' : `Show all ${OWNED.length} agents`;
+            more.setAttribute('aria-expanded', String(expanded));
+          };
+          if (search) search.oninput = show;
+          more.onclick = () => { expanded = !expanded; show(); if (!expanded) search?.focus(); };
+          show();
+        }
         if ($('#usHo')) $('#usHo').onclick = (e) => doHandOn(e.currentTarget);
         if ($('#usSt')) arm($('#usSt'), doStatus, on ? 'Disable: signs them out' : 'Enable: they can sign in');
         if ($('#usPw')) $('#usPw').onclick = (e) => doReset(e.currentTarget);
@@ -203,17 +225,36 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
       },
     };
   };
-  function usEdit(u, anchor) {
-    const sh = openSheet({ title: 'Edit account', anchor, html: `<div class="sheet-form">${usFields(u)}
+  function usEdit(u) {
+    const form = $('#usProfileForm'), facts = $('#usProfileFacts'), edit = $('#usEd');
+    if (!form.hidden) { $('#usN', form).focus(); return; }
+    form.innerHTML = `<div class="us-profile-fields">${usFields(u)}</div>
       <span class="err" id="usErr" role="alert"></span>
-      <div class="sheet-acts"><button type="button" class="btn lg" data-sheet-close>Cancel</button><button type="button" class="btn pri lg" id="usGo">Save</button></div></div>` });
-    const read = usWire(sh);
-    $('#usGo', sh).onclick = () => run(async () => {
-      const b = read(), err = $('#usErr', sh); err.textContent = '';
-      if (b.role === 'admin' && u.role !== 'admin' && !confirmOnce(sh, 'usGo', 'Save: makes them an admin')) return;
-      try { await api('/users/' + encodeURIComponent(u.id), 'PATCH', b); } catch (e) { err.textContent = e.message; return; }
-      closeSheet(); toast('Saved'); openD('user', u.id, true);
-    });
+      <div class="row"><button type="submit" class="btn pri" id="usGo">Save</button><button type="button" class="btn" id="usEditCancel">Cancel</button></div>`;
+    const read = usWire(form), original = read(), save = $('#usGo', form);
+    const changedFields = () => Object.entries(read()).filter(([key,value]) => value !== original[key]);
+    const close = () => { leaveGuard(null); form.hidden = true; form.replaceChildren(); facts.hidden = false; edit.hidden = false; edit.focus(); };
+    form.hidden = false; facts.hidden = true; edit.hidden = true;
+    leaveGuard({ el: form, dirty: () => changedFields().length > 0, hash: null });
+    $('#usN', form).focus();
+    $('#usEditCancel', form).onclick = close;
+    form.oninput = () => { save.classList.remove('armed'); save.textContent = 'Save'; };
+    form.onclick = (e) => { if (e.target.closest('#usR, #usK, #usT')) form.oninput(); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        if (save.disabled) return;
+        const err = $('#usErr', form); err.textContent = '';
+        const changes = Object.fromEntries(changedFields());
+        if (changes.role === 'admin' && !confirmOnce(form, 'usGo', 'Save: makes them an admin')) return;
+        if (!Object.keys(changes).length) { close(); return; }
+        const cancel = $('#usEditCancel', form); save.disabled = true; cancel.disabled = true;
+        try { await api('/users/' + encodeURIComponent(u.id), 'PATCH', changes); }
+        catch (e) { err.textContent = e.message; return; }
+        finally { save.disabled = false; cancel.disabled = false; }
+        leaveGuard(null); toast('Saved'); openD('user', u.id, true);
+      });
+    };
   }
   /* One extra click when a save has a side effect the form does not show. */
 
@@ -911,7 +952,7 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
   }
   registerNav({ id: 'users', label: 'Users', icon: 'user', area: 'security', before: 'req' });
   registerScreen('users', MU_VIEWS.users, { label: 'Users', valid: (arg) => !arg, area: 'security', tab: 'users' });
-  registerScreen('user', MU_VIEWS.user, { label: 'User', valid: isId, parent: () => ['users'], area: 'security', tab: 'users' });
+  registerScreen('user', MU_VIEWS.user, { label: 'User', valid: isId, parent: () => ['users'], area: 'security', tab: 'users', headerRow: true });
   registerScreen('useracc', MU_VIEWS.useracc, { label: 'Access', valid: (arg) => /^[a-z]+[_-][A-Za-z0-9_-]+\/(folders|[a-z]+[_-][A-Za-z0-9_-]+)$/.test(arg), parent: (arg) => ['user', String(arg).split('/')[0]], area: 'security', tab: 'users' });
   registerVaultShare(vpAddPerson);
   registerProjectPeople(projectInvites({ ...components, api, openTeam: (id) => { closeSheet(); openD('team', id); }, redraw }));
