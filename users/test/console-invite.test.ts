@@ -328,13 +328,15 @@ describe('the People card and Withdraw', () => {
     await c.invites.mount(slot, 'prj_1');
     expect(slot.innerHTML).toContain('<h3>People</h3>');
     expect(slot.innerHTML).toContain('Invite someone');
+    expect(slot.innerHTML).toContain('aria-label="Current access"');
+    expect(slot.innerHTML).toContain('aria-label="Invitations"');
     expect(slot.innerHTML).toContain('data-inv-withdraw="pin_1"');
     const none = console_({ [`${PATH}/invites`]: { invites: [] } }), s2 = none.$('slot');
     await none.invites.mount(s2, 'prj_1');
     expect(s2.innerHTML).toContain('No open invites');
     const down = console_({}), s3 = down.$('slot');
     await down.invites.mount(s3, 'prj_1');
-    expect(s3.innerHTML).toContain('The invites could not be read.');
+    expect(s3.innerHTML).toContain('Project access and invitations could not be read.');
     await down.invites.mount(null, 'prj_1');
   });
 
@@ -410,7 +412,7 @@ describe('where the console opens it', () => {
   it('offers it in Add, on the project popup, on Foundation and in the project settings', () => {
     expect(APP).toContain('<b>Someone to a project</b>');
     expect(APP).toContain("if (accountOption) accountOption.onclick = () => { closeSheet(); run(() => projectPeople()?.pickProject()); };");
-    expect(APP).toContain("{ label: 'Invite someone', icon: 'plus', fn: () => run(() => projectPeople()?.sheet(proj.id)) }");
+    expect(APP).toContain("{ label: 'Invite someone', icon: 'plus', fn: () => run(() => projectPeople()?.sheet(pid)) }");
     // The People card is the administrator's, and an ecosystem has no teams to invite into.
     expect(APP).toContain("const ppl = projectPeople() && S.me?.role === 'admin' && !p.ecosystem ?");
     expect(APP).toContain("if (projectPeople() && !p.ecosystem) run(() => projectPeople()?.mount($('#admPeople', sh), p.id));");

@@ -429,7 +429,7 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
     const why = works ? `Making it ${name}'s workspace lets ${name} edit all of them.` : `Making it ${name}'s workspace makes ${name} the decider over their work.`;
     return `<div class="alert full us-wswarn" role="group" aria-label="${esc(t.team_name)} already holds other people's work">
       <p class="alert-msg us-wsmsg"><b>${esc(t.team_name)} already holds ${esc(what)}.</b> ${esc(why)}${i < 0 ? '' : ` Make a new team for ${esc(name)} instead.`}${i < 0 && one ? ` This project takes one team. <a href="#blueprint/${esc(one)}|1">Allow more teams in its settings</a> to make one for ${esc(name)}.` : ''}</p>${i < 0 ? '' : `
-      <div class="alert-acts"><button type="button" class="btn sm pri" data-g-newteam="${i}">${ic('plus')}New team for ${esc(name)}</button></div>`}
+      <div class="alert-acts"><button type="button" class="btn sm pri" data-g-newteam="${i}">${ic('plus')}Create a separate team</button></div>`}
       <label class="lrow one us-mv"><input type="checkbox" data-ws-tk="${esc(t.team_id)}"${TK.has(t.team_id) ? ' checked' : ''}><span class="lrow-main"><span class="lrow-title">Yes, ${esc(name)} takes over this team's work</span></span></label></div>`;
   }
   /* The row of one project on the person page (docs/dashboard-ux.md): how they work, what they see, and their agents. Pure, so a test reads it. */
@@ -603,9 +603,9 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
     // An empty team made inside this project and switched on in the draft: their workspace, or one of their teams. Save access gives it to them.
     const newTeam = (i, anchor) => {
       const g = G[i], p = byId[g.project_id], own = g.co === 'independent';
-      const sh = fbSheet({ title: `New team for ${name}`, anchor, label: 'Create team',
+      const sh = fbSheet({ title: 'Create a separate team', anchor, label: 'Create team now',
         fields: `<label class="fld"><span class="vlabel">Name</span><input class="inp" id="usTn" maxlength="80" autocomplete="off" data-req></label>${fbArea('usTg', 'Goal', 4000)}`
-          + `<p class="hint">Made in ${esc(p.name)} with no agent. ${own ? `Save access gives it to ${esc(name)} and starts it.` : 'You answer for it until it has a coordinator.'}</p>`,
+          + `<p class="hint">This creates a team in ${esc(p.name)} immediately. Access for ${esc(name)} is saved separately. ${own ? 'Saving their access starts the team.' : 'The new team remains a draft until started.'}</p>`,
         onGo: async (s) => {
           const title = fbVal(s, 'usTn'), goal = fbVal(s, 'usTg');
           if (!title) return ['Name the team.', 'usTn'];
@@ -1045,7 +1045,7 @@ function inviteItemH(v, ui) {
 }
 
 function projectInvites(ui) {
-  const { $, $$, ic, esc, api, post, openSheet, fbSheet, toast, run, codeBox, kd, none, switchBtn, flipSwitch, selField, muDay, muEnd, onceArm, openTeam, redraw } = ui;
+  const { $, $$, ic, esc, api, post, openSheet, fbSheet, toast, run, codeBox, kd, none, switchBtn, flipSwitch, selField, muDay, muEnd, onceArm, openTeam, redraw, row, routeOf } = ui;
   const P = (pid) => `/projects/${encodeURIComponent(pid)}`;
   const swRow = (label, hint, id, on) => `<div class="tw-row"><div><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</div>${switchBtn(label, on, `id="${id}"`)}</div>`;
   const seg = (id, label, items, cur) => `<nav class="seg eq" id="${id}" role="group" aria-label="${esc(label)}">${items.map(([v, l]) => `<button type="button" data-v="${v}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${l}</button>`).join('')}</nav>`;
@@ -1141,7 +1141,11 @@ function projectInvites(ui) {
   /* The project's People card: its invites and Invite someone. */
   async function cardH(pid) {
     const r = await api(`${P(pid)}/invites`).catch(() => null);
-    const body = !r ? '<p class="meta">The invites could not be read.</p>' : r.invites.length ? `<ul class="inv-list">${r.invites.map((v) => inviteItemH(v, ui)).join('')}</ul>` : none('team', 'No open invites');
+    const current = r?.people ?? [];
+    const body = !r ? '<p class="meta">Project access and invitations could not be read.</p>' : `<section aria-label="Current access"><h4>Current access</h4>
+      ${current.length ? current.map(person => row({title:person.name,meta:{viewer:'Viewer',teammate:'Teammate',independent:'Independent'}[person.collab],
+        href:routeOf('useracc', `${person.id}/${pid}`),chev:true})).join('') : none('user', 'No individual project grants')}</section>
+      <section aria-label="Invitations"><h4>Invitations</h4>${r.invites.length ? `<ul class="inv-list">${r.invites.map((v) => inviteItemH(v, ui)).join('')}</ul>` : none('team', 'No open invites')}</section>`;
     return `<div class="bp-c pcard kvc inv-card" data-inv-card="${esc(pid)}">${kd('People', `<button type="button" class="btn sm" data-inv-new>${ic('plus')}Invite someone</button>`)}${body}</div>`;
   }
 

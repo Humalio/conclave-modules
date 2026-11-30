@@ -91,12 +91,16 @@ export class Meetings {
 
   list(project: string, actor: Actor) {
     const { human } = this.project(project, actor);
-    const meetings = this.db.prepare('SELECT m.* FROM meetings m JOIN meeting_people p ON p.meeting_id=m.id WHERE m.project_id=? AND p.user_id=? ORDER BY m.meeting_at DESC,m.id LIMIT 100')
-      .all(project, human.id) as Meeting[];
+    const base = 'SELECT m.* FROM meetings m JOIN meeting_people p ON p.meeting_id=m.id WHERE m.project_id=? AND p.user_id=?';
     const now = Date.now();
+    const planned = "m.status='planned' AND m.meeting_at>=?";
+    const upcoming = this.db.prepare(`${base} AND ${planned} ORDER BY m.meeting_at,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
+    const past = this.db.prepare(`${base} AND NOT (${planned}) ORDER BY m.meeting_at DESC,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
     return {
-      meetings: meetings.map((m) => ({ id: m.id, meeting_at: m.meeting_at, status: m.status, people: this.peopleFor(m).map((p) => p.name) })),
-      next: meetings.filter((m) => m.status === 'planned' && m.meeting_at >= now).at(-1)?.id ?? null,
+      meetings: [...upcoming.slice(0,100), ...past.slice(0,100)].sort((a,b) => b.meeting_at-a.meeting_at || a.id.localeCompare(b.id))
+        .map((m) => ({ id: m.id, meeting_at: m.meeting_at, status: m.status, people: this.peopleFor(m).map((p) => p.name) })),
+      next: upcoming[0]?.id ?? null,
+      more: { upcoming: upcoming.length > 100, past: past.length > 100 },
     };
   }
 

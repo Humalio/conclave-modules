@@ -61,7 +61,7 @@ describe('Meeting brief console', () => {
       addProjectOverviewLine() {}, registerScreen() {},
     });
     expect(await projectMenu({ project: { id: 'project' } })).toMatchObject([
-      { label: 'Meeting brief', group: 'briefings' }, { label: 'Past meetings · 1', group: 'briefings', section: 'read' },
+      { label: 'New meeting', group: 'briefings' }, { label: 'Meeting schedule', group: 'briefings', section: 'read' },
     ]);
     expect(await projectMenu({ project: { id: 'portfolio', ecosystem: true } })).toEqual([]);
   });

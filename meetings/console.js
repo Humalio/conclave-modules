@@ -81,19 +81,33 @@ export default function install(mount) {
 
   mount.addProjectMenuItem(async ({project}) => {
     if(project.ecosystem) return [];
-    const {meetings} = await api(base(project.id));
-    const past = meetings.filter((m)=>m.meeting_at<Date.now() || m.status==='held');
     return [
-      ...(mount.me().role==='admin'?[{label:'Meeting brief',icon:'note',group:'briefings',fn:(anchor)=>run(()=>start(project.id,anchor))}]:[]),
-      ...(past.length?[{label:'Past meetings · '+past.length,icon:'clock',group:'briefings',section:'read',fn:(anchor)=>previous(project.id,past,anchor)}]:[]),
+      ...(mount.me().role==='admin'?[{label:'New meeting',icon:'note',group:'briefings',fn:(anchor)=>run(()=>start(project.id,anchor))}]:[]),
+      {label:'Meeting schedule',icon:'clock',group:'briefings',section:'read',fn:()=>mount.open('meeting-list',project.id)},
     ];
   });
   mount.addProjectOverviewLine(async ({project})=>{
     if(project.ecosystem) return null;
-    const {meetings,next} = await api(base(project.id));
-    const m = meetings.find((meeting)=>meeting.id===next);
-    return m ? {label:'Next meeting · '+m.people.join(' and '), detail:localDay(m.meeting_at)+' · Open board',href:address(project.id,m.id)} : null;
+    return {label:'Meeting schedule',detail:'Upcoming and past meetings',href:routeOf('meeting-list',project.id)};
   });
+
+  mount.registerScreen('meeting-list',async project=>{
+    const {meetings,more}=await api(base(project));
+    const past=[],upcoming=[],now=Date.now();
+    for(const meeting of meetings) (meeting.status==='held' || meeting.meeting_at<now ? past : upcoming).push(meeting);
+    upcoming.sort((a,b)=>a.meeting_at-b.meeting_at);
+    past.sort((a,b)=>b.meeting_at-a.meeting_at);
+    const list=(items,label)=>`<section class="pcard">${overline(label)}${items.length?items.map(m=>row({
+      title:dt(m.meeting_at),meta:m.people.join(', '),href:address(project,m.id),chev:true
+    })).join(''):none('clock','No '+label.toLowerCase()+' meetings')}${more?.[label.toLowerCase()]?`<p class="meta">Showing the ${label==='Upcoming'?'next':'most recent'} 100 meetings.</p>`:''}</section>`;
+    return {t:'Meeting schedule',a:mount.me().role==='admin'?'<button class="btn sm pri" id="meetingNew">New meeting</button>':'',
+      b:list(upcoming,'Upcoming')+list(past,'Past')+(past.length&&mount.me().role==='admin'?'<button type="button" class="btn sm" id="meetingManagePast">Manage past meetings</button>':''),
+      after(){
+        const add=$('#meetingNew'),manage=$('#meetingManagePast');
+        if(add)add.onclick=e=>run(()=>start(project,e.currentTarget));
+        if(manage)manage.onclick=e=>previous(project,past,e.currentTarget);
+      }};
+  },{label:'Meeting schedule',valid:mount.isId,noSection:true,projectRoute:'schedule',parent:project=>['project',project]});
 
   function itemLink(project, item) {
     if(!item) return '';

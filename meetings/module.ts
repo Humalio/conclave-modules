@@ -66,7 +66,7 @@ export default defineModule({
   summary: 'Prepare a shared project board, compare evidence and record joint next steps.',
   dependsOn: ['users'], settings: {},
   placements: { sidebar: false, projectMenu: true, projectOverview: true, memberProject: 'blueprint' },
-  console: { nav: [], screens: ['meeting'] },
+  console: { nav: [], screens: ['meeting','meeting-list'] },
   tables: ['meetings','meeting_people','meeting_connections','meeting_steps','meeting_shared_items','meeting_messages'],
   migrations: ['0001_meetings.sql','0002_comparison.sql','0003_preparation.sql','0004_preparation_order.sql','0005_preparation_attempt.sql'],
   migrationDirectory: new URL('./migrations/',import.meta.url),

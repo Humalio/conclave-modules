@@ -293,6 +293,13 @@ export class ProjectInvites {
       state, ended, can_withdraw: !done, cleanup };
   }
 
+  peopleWithAccess(projectId: string) {
+    return this.d.db.prepare(`SELECT u.id, COALESCE(NULLIF(u.display_name,''),u.username) AS name, g.collab
+      FROM user_project_grants g JOIN admin_users u ON u.id=g.user_id
+      WHERE g.project_id=? AND u.status='active' AND u.expired_at IS NULL AND (u.expires_at IS NULL OR u.expires_at>?)
+      ORDER BY name COLLATE NOCASE,u.id`).all(projectId,Date.now());
+  }
+
   /** GET /api/projects/:id/invites: the invites still worth showing. A finished one leaves once its open days are over. */
   list(projectId: string): ProjectInviteView[] {
     this.project(projectId);
@@ -349,7 +356,7 @@ export function registerProjectInviteApi(api: FastifyInstance, invites: ProjectI
     team_id: text.optional(), team_role: z.enum(TEAM_ROLES).optional(), role: z.string().max(30).nullable().optional(), external_ok: z.boolean().optional(), days: z.number().int().optional() }).strict();
   const withdrawIn = z.object({ account: z.boolean().optional(), grant: z.boolean().optional(), team: z.boolean().optional() }).strict();
   api.get('/api/projects/:id/invite-options', async (req) => invites.options(param(req, 'id')));
-  api.get('/api/projects/:id/invites', async (req) => ({ invites: invites.list(param(req, 'id')) }));
+  api.get('/api/projects/:id/invites', async (req) => ({ invites: invites.list(param(req, 'id')), people: invites.peopleWithAccess(param(req, 'id')) }));
   api.post('/api/projects/:id/invites', async (req) => invites.create(param(req, 'id'), createIn.parse(req.body ?? {}), actor(req)));
   api.post('/api/projects/:id/invites/:invite/withdraw', async (req) => invites.withdraw(param(req, 'id'), param(req, 'invite'), withdrawIn.parse(req.body ?? {}), actor(req)));
 }
