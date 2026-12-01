@@ -144,7 +144,10 @@ describe('Meeting brief', () => {
     const id = created.json().id;
     const attempt = preparationAttempt(id);
     const notice = (generation:string) => 'Prepare meeting '+id+'.\nPreparation attempt: '+generation+'.\n'
-      + 'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'+preparation_prompt;
+      + 'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'
+      + 'If meeting tools are missing, call session_whoami once if available, then check for the tools again. '
+      + 'If they are still missing, tell the operator and stop. Ask them to open a fresh session in your registered coordinator folder '
+      + 'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.\n\n'+preparation_prompt;
     const notices = () => app.db.prepare("SELECT body FROM agent_notices WHERE agent_id=? AND kind='meeting_prepare' AND instr(body,?)=1 ORDER BY seq").all(coordinator,'Prepare meeting '+id+'.');
     expect(notices()).toEqual([{body:notice(attempt)}]);
     const board = (await app.fastify.inject({url:path('/'+id),headers:member})).json();
@@ -372,10 +375,20 @@ describe('Meeting brief', () => {
       const rest = await call('meeting_read',{meeting_id:meeting,source:'F-OLD',offset:first.structuredContent?.next_offset});
       expect(rest.structuredContent?.text).toMatch(/contact tolerance changed the conclusion$/);
       expect((await call('meeting_read',{meeting_id:meeting,source:'F-UNAVAILABLE'})).isError).toBe(true);
-      const link = await call('meeting_suggest',{meeting_id:meeting,connection:{
-        item_a:'old_source',item_b:'item_b',relation:'complement',direction:'a_to_b',sentence:'The earlier finding could explain the newer result.',
-        comparison:{difference:'Different inputs',impact:'Explains an unknown',tradeoff:'Cost is unknown',trial:'Try one case',success:'Match the known outcome'},
-      }});
+      const connection = {item_a:'old_source',item_b:'item_b',relation:'complement',direction:'a_to_b',sentence:'The earlier finding could explain the newer result.',
+        comparison:{difference:'Different inputs',impact:'Explains an unknown',tradeoff:'Cost is unknown',trial:'Try one case',success:'Match the known outcome'}};
+      const suggest = (input: Record<string,unknown>) => call('meeting_suggest',{meeting_id:meeting,connection:input});
+      for (const [input,message] of [
+        [{...connection,item_a:'F-OLD'}, 'Use visible source record IDs from meeting_read for item_a and item_b.'],
+        [{...connection,comparison:{...connection.comparison,references:['F-OLD']}}, 'Use visible source record IDs from meeting_read for comparison.references.'],
+        [{...connection,direction:undefined}, 'A complement needs a direction (a_to_b or b_to_a).'],
+        [{...connection,relation:'overlap'}, 'Omit direction unless the relation is complement.'],
+      ] as const) {
+        const rejected = await suggest(input);
+        expect(rejected.isError).toBe(true);
+        expect(JSON.stringify(rejected.content)).toContain(message);
+      }
+      const link = await suggest(connection);
       expect(link.structuredContent).toMatchObject({state:'suggested'});
       const listed = brief.structuredContent?.people as {id:string}[];
       const suggestion = await call('meeting_suggest',{meeting_id:meeting,step:{title:'Check a new source',owner:listed[0]!.id}});

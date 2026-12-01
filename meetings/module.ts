@@ -80,7 +80,7 @@ export default defineModule({
       source:identifier.optional().describe('Read the text and existing Blueprint links for this source.'),
       offset:z.number().int().nonnegative().max(10_000_000).optional().describe('Pass next_offset from the same search or source.'),
     },true,async(ctx,input)=>({text:'Meeting brief',data:service().readByCoordinator(ctx.session!.agent.id,input.meeting_id,input.after,input)}));
-    reg('meeting_suggest','Suggest a connection between two visible sources or a joint next step for participants to review.',{
+    reg('meeting_suggest','Suggest a connection between two visible sources or a joint next step for participants to review. For a connection, use record IDs (the id field from meeting_read) for item_a, item_b and comparison.references. A complement requires direction: a_to_b means item_a complements item_b, and b_to_a means item_b complements item_a. Omit direction for other relations.',{
       meeting_id:identifier,
       connection:connection.optional(),
       step:z.object({owner:identifier,title:z.string().trim().min(1).max(200),target_at:z.number().int().min(0).max(8_640_000_000_000_000).optional()}).strict().optional(),

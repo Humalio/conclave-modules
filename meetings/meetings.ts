@@ -139,7 +139,10 @@ export class Meetings {
   private queuePreparation(meeting: string, agent: string, prompt: string, attempt: string) {
     this.db.prepare('UPDATE meetings SET preparation_attempt=?,preparation_order=NULL WHERE id=?').run(attempt,meeting);
     this.d.keys.notify(agent,'meeting_prepare',preparationPrefix(meeting,attempt)+
-      'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'+prompt);
+      'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'+
+      'If meeting tools are missing, call session_whoami once if available, then check for the tools again. '+
+      'If they are still missing, tell the operator and stop. Ask them to open a fresh session in your registered coordinator folder '+
+      'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.\n\n'+prompt);
   }
 
   private sendPreparation(meeting: string, agent: string, attempt: string) {
@@ -385,13 +388,15 @@ export class Meetings {
   private saveConnection(m: Meeting, people: Person[], actor: Actor, connection: Connection) {
     const { item_a,item_b,relation,direction,sentence,comparison } = connection;
     const visible=this.work(m,people), a=visible.find((item)=>item.id===item_a), b=visible.find((item)=>item.id===item_b);
-    if (!a || !b || a.id===b.id || !people.some((person)=>person.id===a.owner_id) || !people.some((person)=>person.id===b.owner_id) || a.owner_id===b.owner_id) {
+    if (!a || !b) throw invalid('Use visible source record IDs from meeting_read for item_a and item_b. Blueprint keys are labels.');
+    if (a.id===b.id || !people.some((person)=>person.id===a.owner_id) || !people.some((person)=>person.id===b.owner_id) || a.owner_id===b.owner_id) {
       throw invalid('Choose two visible sources from different participants.');
     }
-    if ((relation==='complement')!==!!direction) throw invalid('Set a direction only for a complement.');
+    if (relation==='complement' && !direction) throw invalid('A complement needs a direction (a_to_b or b_to_a).');
+    if (relation!=='complement' && direction) throw invalid('Omit direction unless the relation is complement.');
     if ([sentence,...Object.values(comparison ?? {})].some((part)=>typeof part==='string' && this.d.guard.scan(part))) throw invalid('Remove credentials from the suggestion.');
     const references = [...new Set(comparison?.references)].filter((ref)=>ref!==a.id && ref!==b.id);
-    if (references.some((ref)=>!visible.some((item)=>item.id===ref))) throw invalid('Choose supporting sources visible to the participants.');
+    if (references.some((ref)=>!visible.some((item)=>item.id===ref))) throw invalid('Use visible source record IDs from meeting_read for comparison.references. Blueprint keys are labels.');
     const result=this.insertPair(m,a.id,b.id,relation,direction ?? null,sentence);
     const orderMatches = a.id<b.id;
     const storedDirection = direction && !orderMatches ? (direction==='a_to_b'?'b_to_a':'a_to_b') : direction;
