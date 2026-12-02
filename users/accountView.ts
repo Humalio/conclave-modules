@@ -6,10 +6,8 @@
  * and the delegated mode are both Contribute, for folders inside that grant. Nothing an agent could use leaves here: no
  * key, credential, machine or host.
  */
-import type { Db } from '../db/db.js';
+import type { Db, Component, AccountAgentView, Delegation } from '../modules/api.js';
 import { loadAccountScope } from './accountScope.js';
-import type { Component, AccountAgentView } from '../admin/operatorAccounts.js';
-import type { Delegation } from '../policy/ownerScope.js';
 
 const delegated = (raw: string | null): Delegation => { try { return JSON.parse(raw || '{}') as Delegation; } catch { return {}; } };
 /** "/A/B/" for a delegated folder path, or null for an empty or dotted one. */
@@ -20,7 +18,7 @@ const norm = (p: unknown): string | null => {
 
 /** The active agents a console user owns, label order, each with the teams and folders it may work in today. */
 export function accountAgents(db: Db, userId: string, external: boolean): AccountAgentView[] {
-  const agents = db.prepare("SELECT id, label FROM agents WHERE owner_user_id=? AND status='active' ORDER BY label COLLATE NOCASE, id").all(userId) as { id: string; label: string }[];
+  const agents = db.prepare("SELECT a.id, a.label FROM user_agent_owners o JOIN agents a ON a.id=o.agent_id WHERE o.user_id=? AND a.status='active' ORDER BY a.label COLLATE NOCASE, a.id").all(userId) as { id: string; label: string }[];
   if (!agents.length) return [];
   const scope = loadAccountScope(db, userId, external);
   const grants = db.prepare('SELECT project_id, components, delegation FROM user_project_grants WHERE user_id=?').all(userId) as { project_id: string; components: string; delegation: string | null }[];

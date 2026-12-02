@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
+const ROLE = "(CASE WHEN actor_kind<>'admin' THEN NULL WHEN EXISTS (SELECT 1 FROM user_member_events WHERE event_id=audit_events.id) THEN 'member' ELSE 'admin' END) AS actor_role";
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '', admin = { cookie: '', csrf: '' }, adminId = '', appKey = '', pcId = '';
@@ -32,7 +32,7 @@ async function loginWith(secret: string): Promise<Call> {
   return async (name, args = {}) => (await c.callTool({ name, arguments: { session_token: token, ...args } })) as never;
 }
 const owner = (agentId: string) => app.keys.agent(agentId)!.owner_user_id ?? null;
-const audits = (action: string) => app.db.prepare('SELECT actor_kind, actor_id, actor_role, target_id, details FROM audit_events WHERE action=? ORDER BY id').all(action) as { actor_kind: string; actor_id: string; actor_role: string | null; target_id: string; details: string }[];
+const audits = (action: string) => app.db.prepare(`SELECT actor_kind, actor_id, ${ROLE}, target_id, details FROM audit_events WHERE action=? ORDER BY id`).all(action) as { actor_kind: string; actor_id: string; actor_role: string | null; target_id: string; details: string }[];
 let n = 0;
 /** A console member signed in with its own password (the generated one is fine for these calls). */
 async function member(): Promise<{ id: string; who: Who }> {

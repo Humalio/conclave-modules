@@ -8,9 +8,7 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
-import { OwnerScope } from '../src/policy/ownerScope.js';
+import { buildApp, type App, testConfig, adminLogin, OwnerScope } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -257,9 +255,9 @@ describe('around the wall', () => {
     const inesId = (app.db.prepare("SELECT id FROM admin_users WHERE username='ines'").get() as { id: string }).id;
     const put = await call(admin, 'PUT', `/api/users/${inesId}/grants`, { grants: [{ project_id: project, collab: 'independent', contribute: { teams: [teamTwo] }, components: ['blueprint', 'vault'], vault_folders: ['/Projects/Research/Ines/'] }] });
     expect(put.status, put.text).toBe(200);
-    expect(app.db.prepare("SELECT owner_user_id o FROM vault_folder_flags WHERE path='/Projects/Research/Ines/'").get()).toEqual({ o: inesId });
+    expect(app.db.prepare("SELECT user_id o FROM user_folder_owners WHERE path='/Projects/Research/Ines/'").get()).toEqual({ o: inesId });
     const ours = agent('broad'), hers = agent('hers');
-    app.db.prepare('UPDATE agents SET owner_user_id=? WHERE id=?').run(inesId, hers);
+    app.users.setAgentOwner(hers, inesId);
     await expect(app.store.write(['Projects', 'Research', 'Ines', 'a.md'], Buffer.from('x'), 'absent', 'create', { agentId: ours })).rejects.toThrow(/belongs to its owner/);
     expect(app.db.prepare("SELECT 1 x FROM audit_events WHERE action='vault.file.refused'").get()).toBeTruthy();
     await expect(app.store.write(['Projects', 'Research', 'Ines', 'a.md'], Buffer.from('x'), 'absent', 'create', { person: { kind: 'collaborator', userId: anaId } })).rejects.toThrow(/belongs to its owner/);
@@ -269,7 +267,7 @@ describe('around the wall', () => {
   it('his agent cannot join our team, and an agent of a collaborator is capped without the hub-wide switch', async () => {
     const inesId = (app.db.prepare("SELECT id FROM admin_users WHERE username='ines'").get() as { id: string }).id;
     const hers = agent('hers2');
-    app.db.prepare('UPDATE agents SET owner_user_id=? WHERE id=?').run(inesId, hers);
+    app.users.setAgentOwner(hers, inesId);
     expect(() => app.teams.create({ name: 'Joined', goal: 'g', members: [{ agent_id: hers, role: 'coordinator' as const }] }, sys)).toThrow(/Independent/);
     expect(new OwnerScope(app.db, 'vault', () => true, app.users).layers(hers)).not.toBeNull();
     expect(new OwnerScope(app.db, 'vault', () => true, app.users).layers(agent('nobody'))).toBeNull();

@@ -6,9 +6,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import { totp } from '../src/util/crypto.js';
-import { testConfig, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, totp, testConfig, ADMIN_PASSWORD } from './moduleTestApi.js';
+const ROLE = "(CASE WHEN actor_kind<>'admin' THEN NULL WHEN EXISTS (SELECT 1 FROM user_member_events WHERE event_id=audit_events.id) THEN 'member' ELSE 'admin' END) AS actor_role";
 
 let app: App, base = '';
 type Who = { cookie: string; csrf: string };
@@ -44,7 +43,7 @@ async function enrolled(over: Record<string, unknown> = {}) {
   return { id: c.body.user.id as string, username, password, secret, sessions: [first, second] };
 }
 const row = (id: string) => ({ ...app.db.prepare('SELECT totp_secret secret, totp_required required, (SELECT COUNT(*) FROM admin_sessions WHERE admin_id=admin_users.id) sessions FROM admin_users WHERE id=?').get(id) }) as { secret: string | null; required: number; sessions: number };
-const resets = (id: string) => app.db.prepare("SELECT actor_id, actor_role, target_kind FROM audit_events WHERE action='user.totp_reset' AND target_id=?").all(id).map((x) => ({ ...x }));
+const resets = (id: string) => app.db.prepare(`SELECT actor_id, ${ROLE}, target_kind FROM audit_events WHERE action='user.totp_reset' AND target_id=?`).all(id).map((x) => ({ ...x }));
 
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ahtfr-'));

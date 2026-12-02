@@ -1,7 +1,29 @@
-export default function install({ api, components, isId, teams, me, leaveGuard, registerNav, registerScreen, registerVaultShare, registerProjectPeople, registerAssistantKinds, registerTableLabels, redraw }) {
+/* The Users screens' own helpers: the parts of a project a person may see and their presets, a person's name and initials, the
+   date fields, vault folder names and the audit link. The console's member shell keeps its own copies of the ones it shows. */
+const MU_COMP = [['blueprint', 'Blueprint', 'Always on'], ['tasks', 'Tasks', 'Team boards'], ['feed', 'Activity', 'What changed'], ['messages', 'Messages', 'Team chats'],
+  ['vault', 'Vault', 'Chosen folders'], ['graph', 'Graph', 'Needs Vault'], ['topology', 'Map', 'Needs Tasks']];
+const MU_ALL = MU_COMP.map(([c]) => c);
+const MU_PRESETS = [['bp', 'Blueprint only', ['blueprint']], ['follow', 'Follow the work', ['blueprint', 'tasks', 'feed']], ['full', 'Full project', MU_ALL]];
+const muPresetOf = (comps) => (MU_PRESETS.find(([, , c]) => c.length === comps.length && c.every((x) => comps.includes(x))) || [''])[0];
+const muName = (u) => u.display_name || u.username;
+const muIni = (u) => { const w = muName(u).split(/[\s._-]+/).filter(Boolean); return ((w[0]?.[0] || '?') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase(); };
+const muDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const muEnd = (v) => (v ? new Date(v + 'T23:59:59').getTime() : null);
+const vpName = (p) => p.split('/').filter(Boolean).pop() || 'Vault';
+const audBy = (by, dec) => (by ? `audit||${by}${dec ? '|decider' : ''}` : 'audit');
+const ownLabel = (u) => u.display_name || u.username;
+
+export default function install({ api, components, isId, teams, me, leaveGuard, registerNav, registerScreen, fillSlot, registerAssistantKinds, registerTableLabels, redraw }) {
   registerAssistantKinds({ user: 'User' });
   registerTableLabels({ onboarding_invites: { health: 'Onboarding invites' } });
-  const { $, $$, ic, esc, ago, plural, dt, post, pill, toast, run, codeBox, none, vtools, noneQ, fieldErr, selField, raw, row, dz, kd, overline, info, openSheet, closeSheet, switchBtn, flipSwitch, tipIcons, arm, onSearch, cap, openD, ownUsers, ownLabel, ownField, routeOf, go, planDate, bpK, dbhSheet, left, audBy, vnote, fbSheet, fbArea, fbVal, MU_COMP, MU_ALL, MU_PRESETS, muPresetOf, muCompL, muAccess, muName, muChannels, muIni, muDay, muEnd, muPid, usProjects, confirmOnce, prjTakesTeam, vpAlias, vpRel, vpName } = components;
+  const { $, $$, ic, esc, ago, plural, dt, post, pill, toast, run, codeBox, none, vtools, noneQ, fieldErr, selField, raw, row, dz, kd, overline, info, openSheet, closeSheet, switchBtn, flipSwitch, tipIcons, arm, onSearch, cap, openD, routeOf, go, planDate, dbhSheet, left, vnote, fbSheet, fbArea, fbVal, usProjects, confirmOnce, prjTakesTeam } = components;
+  const bpK = (k) => `<span class="bp-k">${esc(k)}</span>`;
+  const vpAlias = () => '/' + me().vault_alias;
+  const vpRel = (p) => (p === vpAlias() ? '/' : p.startsWith(vpAlias() + '/') ? p.slice(vpAlias().length).replace(/\/*$/, '/') : p);
+  /* The owner picker: the active people of this hub, the operator marked (you), a member marked as such. */
+  const ownUsers = async () => ((await api('/users').catch(() => ({ users: [] }))).users || []).filter((u) => u.status === 'active');
+  const ownOpts = (L, sel) => `<option value=""${sel ? '' : ' selected'}>No owner</option>${L.map((u) => `<option value="${esc(u.id)}"${u.id === sel ? ' selected' : ''}>${esc(ownLabel(u))}${u.id === me()?.id ? ' (you)' : u.role === 'member' ? ' · member' : ''}</option>`).join('')}`;
+  const ownField = (id, L, sel) => `<label class="fld"><span class="vlabel">Owner</span><select class="sel" id="${id}" aria-label="Owner">${ownOpts(L, sel)}</select></label>`;
   const MU_NEEDS = { graph: 'vault', topology: 'tasks' };
   const muRoot = (p) => `/Projects/${p.name}/`; // the default vault root of a project (the server checks the real roots)
   /* A user's state, first match wins: [label, tone]. */
@@ -954,8 +976,129 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
   registerScreen('users', MU_VIEWS.users, { label: 'Users', valid: (arg) => !arg, area: 'security', tab: 'users' });
   registerScreen('user', MU_VIEWS.user, { label: 'User', valid: isId, parent: () => ['users'], area: 'security', tab: 'users', headerRow: true });
   registerScreen('useracc', MU_VIEWS.useracc, { label: 'Access', valid: (arg) => /^[a-z]+[_-][A-Za-z0-9_-]+\/(folders|[a-z]+[_-][A-Za-z0-9_-]+)$/.test(arg), parent: (arg) => ['user', String(arg).split('/')[0]], area: 'security', tab: 'users' });
-  registerVaultShare(vpAddPerson);
-  registerProjectPeople(projectInvites({ ...components, api, openTeam: (id) => { closeSheet(); openD('team', id); }, redraw }));
+  fillSlot('vault.share', vpAddPerson);
+  fillSlot('project.people', { ...projectInvites({ ...components, muDay, muEnd, api, openTeam: (id) => { closeSheet(); openD('team', id); }, redraw }), inviteAgent: agentInvite({ ...components, api, teams, me }) });
+  fillSlot('team.approvals', teamDeciders({ ...components, api }));
+  fillSlot('agent.delegate', agentDelegate({ ...components, api }));
+  fillSlot('agent.owner', agentOwner(components));
+  fillSlot('people.labels', PEOPLE_LABELS);
+  fillSlot('team.board', TEAM_BOARD);
+  fillSlot('member.home', memberHome({ ...components, api, redraw }));
+}
+
+/* What core calls the people this module adds (core's people.labels slot): the audit's own category, an actor, a Blueprint
+   author, a reviewer, the deciders' acts filter on one person's audit, its sentence, and the stored kind of their vault edits. */
+export const PEOPLE_LABELS = Object.freeze({
+  auditCategory: ['@member', 'Collaborators'],
+  actor: (name) => `Collaborator${name ? ' ' + name : ''}`,
+  author: (name) => (name ? `collaborator ${name}` : 'a collaborator'),
+  reviewer: 'A Decider or you',
+  acts: Object.freeze({ kind: 'decider', query: 'decider=1', label: 'Decider acts' }),
+  auditSentences: Object.freeze({ 'team.deciders_set': 'changed the deciders of team' }),
+  personKind: 'collaborator',
+});
+
+/* The shared task board switch, in a team's Workflow settings (core's team.board slot). Core keeps the project field. */
+export const TEAM_BOARD = Object.freeze({
+  label: 'Members can see the task board',
+  tip: 'For every team of this team\'s project. Collaborators with access to the project see its task board in their view, read only: titles, assignees and states, and a task\'s description and summary when they open it. Collaborators from outside your organisation never see it. Off by default.',
+});
+
+/* A vault agent's owner, on its onboarding request (core's agent.owner slot): a collaborator with shared folders, whose
+   grants bound the agent's folders. Core keeps the folder check against those grants; the hub stays the judge. */
+export function agentOwner({ esc, ic, row, raw, pill, vnote }) {
+  return {
+    can: (u) => u.role === 'member' && (u.folder_grants || []).length > 0,
+    section: (owners) => `<label class="fld"><span class="vlabel">Owner</span><select class="sel" id="obVo" aria-label="Owner"><option value="">Pick a collaborator</option>${owners.map((u) => `<option value="${esc(u.id)}">${esc(ownLabel(u))}</option>`).join('')}</select></label>
+            ${owners.length ? '' : vnote('No collaborator has shared folders yet. Share folders with the person first (their page, Shared folders), then approve.')}
+            <div id="obVg"></div><p class="hint">Approving delegates the folders to this person's agents, within what was shared with them. While owner enforcement is on, removing their share stops the agent's next edit.</p>`,
+    grants: (u, root) => (u ? (u.folder_grants || []).map((g) => row({ one: true, lead: ic('vault'), title: raw(`<span class="mono">${esc(root + g.path)}</span>`), trail: pill(g.mode === 'contribute' ? 'Write' : 'Read', g.mode === 'contribute' ? 'ok' : 'idle') })).join('') : '<p class="hint">Pick the person this agent works for.</p>'),
+  };
+}
+
+/* Who decides, in team Settings (docs/dashboard-ux.md, Team settings): the team's deciders and what they may approve, through
+   core's team.approvals slot. Core hands in its team settings cards, tags and buttons (ui) and draws nothing here without Users. */
+const DEC_FS = ['fs.list', 'fs.read', 'fs.search', 'fs.history', 'fs.create', 'fs.update', 'fs.rename', 'fs.delete', 'fs.download', 'fs.restore', 'fs.conflicts'];
+const DEC_FS_DEFAULT = ['fs.list', 'fs.read', 'fs.search', 'fs.history', 'fs.create', 'fs.update'];
+const decUser = (u) => u?.display_name || u?.username || 'Unknown user';
+const decHours = (c) => Math.round(c.max_s / 3600);
+const decSpan = (h) => (h % 24 ? h + ' h' : h / 24 + ' d');
+const decSame = (c) => c.actions.length === DEC_FS_DEFAULT.length && DEC_FS_DEFAULT.every((a) => c.actions.includes(a));
+
+export function teamDeciders({ api, $, $$, esc, ic, plural, row, pill, info, none, fbSheet, closeSheet, toast, run }) {
+  const tp = (id) => '/teams/' + encodeURIComponent(id);
+  /* "Read and edit files · project folders · up to 7 d · default" */
+  const ceilText = (c, isDefault, name) => [decSame(c) ? 'Read and edit files' : c.actions.map(name).join(', '), c.folders?.length ? plural(c.folders.length, 'folder') : 'project folders',
+    `up to ${decSpan(decHours(c))}`, isDefault ? 'default' : ''].filter(Boolean).join(' · ');
+  /* What deciders may approve as neutral tags: scope, folders, duration, and Default when it is the default. */
+  const ceilTags = (c, isDefault, ui) => {
+    const acts = c.actions.map(ui.actionName);
+    return [ui.tsTag(decSame(c) ? 'Read and edit files' : plural(acts.length, 'file action'), acts.join(', ')),
+      ui.tsTag(c.folders?.length ? plural(c.folders.length, 'folder') : 'Project folders', c.folders?.length ? c.folders.join('\n') : 'The project\'s own folders'),
+      ui.tsTag(`Up to ${decSpan(decHours(c))}`, 'Longest access a decider may approve'),
+      isDefault ? ui.tsTag('Default', 'These are the default limits') : ''].join('');
+  };
+  return {
+    /* The team's deciders and limits, and the users who could decide. */
+    async load(t) {
+      const [dec, users] = await Promise.all([api(tp(t.id) + '/deciders').catch(() => null), api('/users').then((r) => r.users || []).catch(() => [])]);
+      return { dec, users };
+    },
+    /* The Who decides card: the deciders, or You decide, then what they may approve. */
+    card(t, mg, ui) {
+      const p = mg.project, d = mg.appr?.dec, users = mg.appr?.users || [], act = new Set(d?.active_deciders || []);
+      const urow = (id) => {
+        const u = users.find((x) => x.id === id);
+        return row({ as: 'div', lead: `<span class="av lg">${esc(ui.initials(decUser(u)))}</span>`, title: decUser(u), meta: [u?.org, u?.external ? 'External partner' : 'Collaborator'].filter(Boolean).join(' · '),
+          trail: act.has(id) ? '' : pill('Cannot decide now', 'warn') + info('Not set up, disabled, expired or without project access. Their items come to you meanwhile.') });
+      };
+      const who = !t.project_id ? none('user', 'Put the team in a project to name deciders')
+        : !p || !d ? none('user', 'Could not load who decides. Reload the page.')
+        : `<div class="ts-who">${d.deciders.length ? d.deciders.map(urow).join('') : row({ as: 'div', lead: `<span class="av lg">${ic('user')}</span>`, title: 'You decide', meta: 'No collaborator is named for this team' })}</div>`
+          + `<div class="ts-blk"><div class="ts-blk-h"><span class="overline">Deciders may approve</span>${ui.tmgBtn('tmgCeil', 'Edit', 'Edit the access requests deciders may approve')}</div><div class="ts-tags" title="${esc(ceilText(d.ceiling, d.ceiling_is_default, ui.actionName))}">${ceilTags(d.ceiling, d.ceiling_is_default, ui)}</div></div>`;
+      const tip = 'Deciders answer the team\'s questions, approvals, plan and status requests and Blueprint proposals; you can always act too. Only collaborators with access to the project can be named.';
+      return ui.tsCard(`<h3>Who decides${info(tip)}</h3>`, `<p class="ts-sub">They answer the team's questions and approvals; you can always act too.</p>${who}`,
+        { label: 'Who decides', act: p && d ? ui.tmgBtn('tmgDec', 'Change', 'Change who decides') : '' });
+    },
+    /* Change (who decides) and Edit (what they may approve): each a sheet that saves with PUT /teams/:id/deciders. */
+    bind(t, mg, ui) {
+      const d = mg.appr?.dec, users = mg.appr?.users || [];
+      if (!d) return;
+      const db = $('#tmgDec');
+      if (db) db.onclick = (e) => {
+        const cur = new Set(d.deciders);
+        const cand = users.filter((u) => u.role === 'member' && ((u.grants || []).some((g) => g.project_id === t.project_id) || cur.has(u.id)));
+        fbSheet({ title: 'Who decides', anchor: e.currentTarget, label: 'Save',
+          fields: cand.length ? `<fieldset class="rp-kinds tmg-pick"><legend class="vlabel">Collaborators with access to ${esc(mg.project.name)}</legend>${cand.map((u) => `<label class="chk-row"><input type="checkbox" data-tmg-dec="${esc(u.id)}"${cur.has(u.id) ? ' checked' : ''}><span>${esc(decUser(u))}${u.org ? ' · ' + esc(u.org) : ''}${u.status !== 'active' ? ' · ' + esc(u.status) : ''}</span></label>`).join('')}</fieldset><p class="hint">Tick nobody and you decide.</p>`
+            : none('user', 'No collaborator has access to this project yet'),
+          onGo: async (sh) => {
+            const ids = $$('[data-tmg-dec]', sh).filter((x) => x.checked).map((x) => x.dataset.tmgDec);
+            await api(tp(t.id) + '/deciders', 'PUT', { user_ids: ids });
+            toast(ids.length ? `${plural(ids.length, 'decider')} saved` : 'You decide for this team'); await ui.reopen();
+          } });
+      };
+      const cb = $('#tmgCeil');
+      if (cb) cb.onclick = (e) => {
+        const c = d.ceiling, on = new Set(c.actions);
+        const sh = fbSheet({ title: 'What deciders may approve', anchor: e.currentTarget, label: 'Save limits',
+          fields: `<p class="hint">Access requests beyond these limits come to you.</p>`
+            + `<fieldset class="rp-kinds dec-acts"><legend class="vlabel">File actions</legend>${DEC_FS.map((a) => `<label class="chk-row"><input type="checkbox" data-tmg-act="${a}"${on.has(a) ? ' checked' : ''}>${esc(ui.actionName(a))}</label>`).join('')}</fieldset>`
+            + `<label class="fld"><span class="vlabel">Folders, one per line</span><textarea class="inp" id="tmgFold" rows="3" maxlength="20000" placeholder="Empty: the project's folders">${esc((c.folders || []).join('\n'))}</textarea></label>`
+            + `<label class="fld"><span class="vlabel">Longest access, in hours (1 to 168)</span><input class="inp" id="tmgHrs" type="number" min="1" max="168" step="1" value="${decHours(c)}"></label>`
+            + (d.ceiling_is_default ? '<p class="hint">These are the defaults.</p>' : `<div class="dec-reset"><button type="button" class="btn sm" id="tmgReset">${ic('rot')}Reset to default</button><span class="hint">Read and edit files, project folders, 7 days</span></div>`),
+          onGo: async (s) => {
+            const actions = $$('[data-tmg-act]', s).filter((x) => x.checked).map((x) => x.dataset.tmgAct), hrs = Number($('#tmgHrs', s).value);
+            if (!actions.length) return 'Tick at least one action.';
+            if (!Number.isInteger(hrs) || hrs < 1 || hrs > 168) return 'Longest access: a whole number from 1 to 168 hours.';
+            const folders = $('#tmgFold', s).value.split('\n').map((x) => x.trim()).filter(Boolean);
+            await api(tp(t.id) + '/deciders', 'PUT', { user_ids: d.deciders, ceiling: { actions, folders: folders.length ? folders : null, max_hours: hrs } });
+            toast('Limits saved'); await ui.reopen();
+          } });
+        const rb = $('#tmgReset', sh);
+        if (rb) rb.onclick = () => run(async () => { await api(tp(t.id) + '/deciders', 'PUT', { user_ids: d.deciders, ceiling: null }); closeSheet(); toast('Limits back to the default'); await ui.reopen(); });
+      };
+    },
+  };
 }
 
 /* Inviting someone to a project (docs/dashboard-ux.md, Invite someone): the sheet, the Welcome card and the People card.
@@ -1190,3 +1333,263 @@ function projectInvites(ui) {
 }
 
 export { inviteBody, inviteForm, inviteItemH, inviteNoWorkspace, inviteUsername, inviteWelcomeText, projectInvites };
+
+/* Delegate one agent to a collaborator (docs/dashboard-ux.md "Delegate an agent"), through core's agent.delegate slot: the
+   agent page's Delegation row, its Delegate, Open delegation, Take back and Run on my PC actions, and the sheet. It is a
+   checkout of one agent (docs/checkout.md), so the steps are the checkout's: the agent saves its work, the hub renders one
+   prompt, the collaborator runs it on a PC already added with the connector, and the agent's first call on the new key ends
+   it. The agent works there in contributor mode. The operator's sheet shows status only: the prompt is shown in the
+   collaborator's own console (Home), never here. Core hands in its key-value row, clients, permission names and PCs (ui).
+   Text from the collaborator and the PC is escaped. */
+export function agentDelegate({ api, $, $$, esc, ic, pill, vnote, selField, openSheet, closeSheet, fbSheet, toast, run, post, refresh, openD }) {
+  const DLG = { timer: 0 };
+  const DLG_R = {
+    list: (id) => `/delegations?agent_id=${encodeURIComponent(id)}`, preview: (id, u) => `/agents/${id}/delegate/preview?user_id=${encodeURIComponent(u)}`,
+    start: (id) => `/agents/${id}/delegate`, take: (c) => `/delegations/${c}/take-back`,
+    cancel: (c) => `/checkouts/${c}/cancel`,
+  };
+  /* The hub's delegation object, in the shape this block draws. A released one is 'ended'. */
+  const dlgNorm = (d) => (d ? { id: d.id, status: d.released_at ? 'ended' : d.status, step: d.step || '', member: { name: d.delegate?.label || d.delegate?.name || 'the member' },
+    pc: d.pc ? { name: d.pc.name } : null,
+    drafts: d.drafts_folder || null } : null);
+  /* The agent's delegation (the standing one) and whether "Run on my PC" applies after a take-back. Null for someone who may not delegate. */
+  const dlgGet = async (id) => {
+    const rows = (await api(DLG_R.list(id))).delegations || [], cur = rows.find((x) => !x.released_at), last = rows.find((x) => x.released_at);
+    return { delegation: dlgNorm(cur), can_delegate: true, run_here: !cur && ['taken_back', 'back_with_admin'].includes(last?.release_reason) };
+  };
+  const DLG_OPEN = ['collecting', 'ready', 'rendered', 'restoring'];
+  const DLG_RANK = ['plan', 'default', 'acceptEdits', 'bypassPermissions'];
+  /* The step in one sentence, from the delegation's own state: what is happening, and who acts next. */
+  function dlgStep(c) {
+    const m = c.member?.name || 'the member', pc = c.pc?.name || 'their PC';
+    if (c.status === 'restored') return { tone: 'ok', head: `Running on ${pc} · delegated to ${m}`, text: '' };
+    if (c.status === 'collecting' || c.status === 'ready') return { tone: 'info', head: 'Saving work…', text: 'The agent is stopping at a safe point and writing its handout.' };
+    if (c.status === 'restoring') return { tone: 'info', head: `Restored on ${pc}`, text: `${esc(m)} ran the prompt. The agent takes over when it starts on ${esc(pc)}.` };
+    return { tone: 'acc', head: `Waiting for ${m} to run the prompt`, text: `${esc(m)} sees it in their own console. It runs on ${esc(pc)} and starts the agent.` };
+  }
+  /* The Status card's row, and the page's two actions. */
+  const dlgRow = (dl, ui) => {
+    const c = dl?.delegation; if (!c || !DLG_OPEN.concat('restored').includes(c.status)) return '';
+    const s = dlgStep(c);
+    return ui.kv('Delegation', pill(s.head, s.tone)) + (s.text ? `<p class="hint dlg-note">${s.text}</p>` : '');
+  };
+  const dlgActions = (a, dl, reopen, ui) => {
+    const c = dl?.delegation, open = !!c && DLG_OPEN.includes(c.status), away = !!c && c.status === 'restored';
+    if (!dl || dl.can_delegate === false) return [];
+    if (away) return [{ label: 'Take back', icon: 'rot', bad: true, fn: () => dlgTakeBack(a, c, dl, reopen) }];
+    const out = [{ label: open ? 'Open delegation' : 'Delegate', icon: 'hub', fn: () => run(() => dlgSheet(a, dl, reopen, ui)) }];
+    if (dl.run_here) out.push({ label: 'Run on my PC', icon: 'pc', fn: () => openD('ses', a.id + '|keys') });
+    return out;
+  };
+  function dlgTakeBack(a, c, dl, reopen) {
+    const m = c.member?.name || 'the member';
+    fbSheet({ title: 'Take back', tone: 'bad', label: 'Take back', dismiss: 'Keep delegated',
+      fields: `<p class="dlg-p">${esc(a.label)} runs on ${esc(c.pc?.name || 'a PC')} for ${esc(m)}.</p>`
+        + vnote(`The copy on ${esc(m)}'s PC stops working at once, and ${esc(m)} is told. Work there that is not merged or pushed is not recovered. To keep it, ask for the agent back first.`)
+        + `<p class="dlg-p">Afterwards you can run it on your own PC.</p>`,
+      onGo: async () => { await post(DLG_R.take(c.id), {}); toast('Taken back'); await refresh(); reopen(); } });
+  }
+  const dlgPerms = (cur) => { const top = Math.max(0, DLG_RANK.indexOf(cur)); return DLG_RANK.slice(0, top + 1); };
+  /* The sheet's choices: the active members and the administrator's own active PCs. */
+  const dlgLoad = async (ui) => ({ members: ((await api('/users')).users || []).filter((x) => x.status === 'active' && x.id !== ui.meId).map((x) => ({ id: x.id, name: (x.display_name || x.username) + (x.external ? ` · ${x.org || 'external'}` : '') })),
+    pcs: ui.pcs().filter((p) => p.status === 'active') });
+  const dlgPrevHtml = (p) => {
+    if (!p) return '';
+    const none = !p.keeps_team_work && !p.reads_project;
+    return `<div class="dlg-loses">${p.sentence ? `<p class="hint">${esc(p.sentence)}</p>` : ''}${(p.loses || []).length ? `<span class="vlabel">What the agent loses while delegated</span><ul>${p.loses.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${(p.repos || []).length ? `<p class="hint">The member's git login must be able to read: ${esc(p.repos.join(', '))}. Repository access is theirs to set up.</p>` : ''}
+      ${none ? vnote("The member's grant would leave the agent with no project. Give them a project first.") : ''}</div>`;
+  };
+  function dlgFormHtml(a, o, ui) {
+    const ms = o.members || [], perms = dlgPerms('default'), pcs = o.pcs || [], hasPc = pcs.length > 0;
+    return `<div class="sheet-form dlg" id="dlgForm">
+      <p class="dlg-p">Lend <b>${esc(a.label)}</b> to a member. It keeps its name, team, tasks and history and works for them in contributor mode, on a PC of yours, until you take it back.</p>
+      ${ms.length ? selField('dlgMember', 'Member', ms.map((m) => [m.id, m.name]), ms[0].id) : vnote('No other member can run an agent yet. Add a member first.')}
+      <fieldset class="dlg-pc"><legend class="vlabel">PC</legend>
+        <div class="seg eq" role="group" aria-label="PC">
+          <button type="button" data-dlg-pc="have" class="${hasPc ? 'on' : ''}" aria-pressed="${hasPc}"${hasPc ? '' : ' disabled'}>Already set up</button>
+          <button type="button" data-dlg-pc="new" class="${hasPc ? '' : 'on'}" aria-pressed="${!hasPc}">PC not added yet</button></div>
+        <div id="dlgPcHave"${hasPc ? '' : ' hidden'}>${dlgPcSel(pcs)}<p class="hint">One of your PCs. The member never owns or sees it.</p></div>
+        <div id="dlgPcNew"${hasPc ? ' hidden' : ''}>
+          <p class="hint">Add this PC with the connector first (Add PC), then approve a destination on it. It then appears under Already set up.</p></div>
+      </fieldset>
+      <div class="dlg-run"><span class="vlabel">Run with</span>
+        <div class="dlg-row">${selField('dlgProv', 'Provider', Object.entries(ui.clients()), Object.keys(ui.clients())[0])}
+          <label class="fld"><span class="vlabel">Model</span><input class="inp" id="dlgModel" maxlength="80" autocomplete="off" placeholder="Agent's own" list="dlgModelList"><datalist id="dlgModelList"></datalist></label></div>
+        <p class="hint" id="dlgModelHint" hidden>For Hermes, pick a model from the list that PC reports, or type a name its gateway serves. It is served by the endpoint in that PC's own Hermes config; leave it empty to keep that config's model.</p>
+        ${selField('dlgPerm', 'Permissions', perms.map((p) => [p, ui.permNames[p]]), perms.at(-1))}
+        <p class="hint">Permissions can be lowered for the collaborator, never raised above the agent's own.</p></div>
+      <label class="fld"><span class="vlabel">Drafts folder (optional)</span><input class="inp" id="dlgDraft" maxlength="200" autocomplete="off" placeholder="/Papers/…/contrib/${esc(a.label)}/"></label>
+      <p class="hint">Leave it empty for none. A folder is an explicit, audited folder grant for the member that ends at Take back. In an implementation project there is no paper folder: give a folder or leave it none. The hub checks the path.</p>
+      <div id="dlgPrev"></div>
+      <span class="err" id="dlgErr" role="alert"></span>
+      <div class="sheet-acts"><button type="button" class="btn lg" data-sheet-close>Cancel</button><button type="button" class="btn pri lg" id="dlgGo"${ms.length ? '' : ' disabled'}>${ic('play')}Delegate</button></div></div>`;
+  }
+  const dlgPcSel = (pcs) => (pcs.length ? selField('dlgPc', 'Their PC', pcs.map((p) => [p.id, p.name]), pcs[0].id) : '<p class="hint">No enrolled PC.</p>');
+  /* The sheet after Make the prompt: one body that follows the delegation's step. */
+  function dlgProgressHtml(a, c, ui) {
+    const s = dlgStep(c);
+    return `<div class="sheet-form dlg" id="dlgProg">
+      <div class="dlg-step ${esc(s.tone)}"><b>${esc(s.head)}</b>${s.text ? `<p>${s.text}</p>` : ''}</div>
+      ${c.status === 'collecting' || c.status === 'ready' ? `<div class="sbar dlg-bar" aria-hidden="true"><i class="rest"></i></div>` : ''}
+      ${c.status === 'rendered' ? vnote('The prompt is in ' + esc(c.member?.name || 'the member') + "'s own console, behind their sign-in. They open it when they are ready.") : ''}
+      ${ui.kv('Member', esc(c.member?.name || '—'))}${ui.kv('PC', esc(c.pc?.name || '—'))}
+      <span class="err" id="dlgErr" role="alert"></span>
+      <div class="sheet-acts"><button type="button" class="btn lg bad-t" id="dlgCancel">Cancel delegation</button><button type="button" class="btn pri lg" data-sheet-close>Done</button></div></div>`;
+  }
+  /* Open the sheet: the form, or the open delegation where it is. The poll runs while the sheet is up. */
+  async function dlgSheet(a, dl, reopen, ui) {
+    const sh = openSheet({ title: `Delegate ${a.label}`, cls: 'form dlg-sheet', html: '<div id="dlgBody"></div>' });
+    const body = $('#dlgBody', sh);
+    const err = (m) => { const e = $('#dlgErr', sh); if (e) e.textContent = m || ''; };
+    const fail = (e) => err(e?.message || 'Something went wrong. Try again.');
+    const draw = (c) => {
+      body.innerHTML = dlgProgressHtml(a, c, ui);
+      $('#dlgCancel', sh)?.addEventListener('click', () => run(async () => { try { await post(DLG_R.cancel(c.id), {}); toast('Delegation cancelled'); closeSheet(); await refresh(); reopen(); } catch (e) { fail(e); } }));
+    };
+    const tick = async () => {
+      const r = await dlgGet(a.id).catch(() => null); if (!r || !sh.isConnected) return stop();
+      const c = r.delegation; if (!c || !DLG_OPEN.includes(c.status)) { stop(); if (c?.status === 'restored') { closeSheet(); await refresh(); reopen(); } return; }
+      draw(c);
+    };
+    const stop = () => { clearInterval(DLG.timer); DLG.timer = 0; };
+    const start = () => { stop(); DLG.timer = setInterval(() => { if (!sh.isConnected) stop(); else tick(); }, 3000); };
+    const c0 = dl.delegation;
+    if (c0 && DLG_OPEN.includes(c0.status)) { draw(c0); start(); return; }
+    const o = await dlgLoad(ui).catch((e) => { body.innerHTML = vnote(esc(e?.message || 'Could not load the members.')); return null; }); if (!o) return;
+    body.innerHTML = dlgFormHtml(a, o, ui);
+    const have = () => !$('#dlgPcHave', sh).hidden;
+    const setPc = (k) => { $('#dlgPcHave', sh).hidden = k !== 'have'; $('#dlgPcNew', sh).hidden = k !== 'new';
+      $$('[data-dlg-pc]', sh).forEach((b) => { b.classList.toggle('on', b.dataset.dlgPc === k); b.setAttribute('aria-pressed', String(b.dataset.dlgPc === k)); }); };
+    $$('[data-dlg-pc]', sh).forEach((b) => b.addEventListener('click', () => { if (!b.disabled) setPc(b.dataset.dlgPc); }));
+    let seq = 0;
+    const preview = async () => { const u = $('#dlgMember', sh)?.value; if (!u) return; const n = ++seq; $('#dlgPrev', sh).innerHTML = '';
+      const r = await api(DLG_R.preview(a.id, u)).catch((e) => { if (n === seq) fail(e); return null; }); if (!r || n !== seq || !sh.isConnected) return;
+      err(''); $('#dlgPrev', sh).innerHTML = dlgPrevHtml(r.preview); if (!r.preview.keeps_team_work && !r.preview.reads_project) $('#dlgGo', sh).disabled = true; else $('#dlgGo', sh).disabled = false; };
+    $('#dlgMember', sh)?.addEventListener('change', preview); preview();
+    // For Hermes the model field offers the names the chosen PC reported (what its Hermes provider lists); typing any name stays possible.
+    const provHint = () => { const h = $('#dlgProv', sh).value === 'hermes', pc = (o.pcs || []).find((p) => p.id === $('#dlgPc', sh)?.value) || (o.pcs || [])[0];
+      $('#dlgModelHint', sh).hidden = !h; $('#dlgModelList', sh).innerHTML = h ? (pc?.connector?.hermes_models || []).map((m) => `<option value="${esc(m)}"></option>`).join('') : ''; };
+    $('#dlgProv', sh)?.addEventListener('change', provHint); $('#dlgPc', sh)?.addEventListener('change', provHint); provHint();
+    $('#dlgGo', sh)?.addEventListener('click', () => run(async () => {
+      err('');
+      const b = { user_id: $('#dlgMember', sh).value, drafts_folder: $('#dlgDraft', sh).value.trim() || null,
+        agents: { [a.id]: { provider: $('#dlgProv', sh).value, model: $('#dlgModel', sh).value.trim() || null, permissions: $('#dlgPerm', sh).value } } };
+      if (have()) { b.machine_id = $('#dlgPc', sh)?.value; } else { err('Add this PC with the connector first, then approve a destination on it.'); return; }
+      try { await post(DLG_R.start(a.id), b); } catch (e) { fail(e); return; }
+      await refresh(); const r = await dlgGet(a.id); if (r.delegation) draw(r.delegation); start();
+    }));
+  }
+  return {
+    load: dlgGet,
+    /* The agent's title tag while it runs for the collaborator. */
+    badge: (dl) => (dl?.delegation?.status === 'restored' ? `<span class="tag txt" title="Delegated: it reads, adds and edits its own items, and proposes changes to other people's work">Contributor</span>` : ''),
+    row: dlgRow,
+    actions: dlgActions,
+  };
+}
+
+/* Invite a collaborator's agent (docs/onboarding.md#an-invite-for-a-collaborator), under Add in core's console (core's
+   project.people slot, inviteAgent): the operator invites a collaborator's agent to one team and role. Making the invite is
+   the approval: the folders must sit inside the collaborator's own grants (write needs a Write share), and the hub checks it
+   all again when their PC joins. The code is never shown here: the collaborator opens it on their own Home, behind their
+   sign-in. The sheet lists the open invites with Withdraw. Text from the hub is escaped. */
+export function agentInvite({ api, post, $, $$, esc, ic, row, none, vnote, overline, selField, openSheet, toast, run, teams, me }) {
+  const ROLES = [['worker', 'Worker'], ['reviewer', 'Reviewer'], ['stakeholder', 'Stakeholder']];
+  const state = (v) => (v.status !== 'open' ? v.status : v.paired ? 'paired' : v.code_opened_at ? 'code opened' : 'not opened yet');
+  const rows = (list) => list.filter((v) => v.status === 'open').map((v) => row({ one: false, as: 'div', lead: ic('hub'), title: `${v.owner.name} · ${v.team.name} ${v.role}`,
+    meta: `${state(v)} · until ${new Date(v.expires_at).toLocaleDateString()}`, trail: `<button type="button" class="btn sm" data-inv-rm="${esc(v.id)}">Withdraw</button>` })).join('')
+    || none('hub', 'No open invites');
+  return async function sheet() {
+    const [us, iv, rl] = await Promise.all([api('/users'), api('/invites'), api('/relays').catch(() => null)]);
+    const relays = rl?.relays || [];
+    const members = (us.users || []).filter((x) => x.role === 'member' && x.status === 'active'), live = (teams() || []).filter((t) => !['done', 'stopped'].includes(t.status));
+    const sh = openSheet({ title: "Invite a collaborator's agent", html: `<div class="sheet-form inv">
+      <p class="hint">Their agent joins one team in one role. Making the invite approves it: nobody clicks again when their PC joins. They see the code in their own console, after signing in.</p>
+      ${members.length && live.length ? `${selField('invUser', 'Collaborator', members.map((m) => [m.id, m.display_name || m.username]), members[0].id)}
+      ${selField('invTeam', 'Team', live.map((t) => [t.id, t.project ? `${t.project} · ${t.name}` : t.name]), live[0].id)}
+      ${selField('invKind', 'Kind of role', ROLES, 'worker')}
+      <label class="fld"><span class="vlabel">Role name <span class="kv-sub">optional</span></span><input class="inp" id="invRole" maxlength="30" autocomplete="off" placeholder="Same as the kind, e.g. writer"></label>
+      <label class="fld"><span class="vlabel">Vault folder <span class="kv-sub">optional</span></span><input class="inp" id="invPath" maxlength="400" autocomplete="off" placeholder="/${esc(me()?.vault_alias || 'vault')}/Shared/Team"></label>
+      <div class="seg fit" id="invAcc" role="group" aria-label="Folder access"><button type="button" class="on" data-v="read">Read</button><button type="button" data-v="write">Write</button></div>
+      <span class="hint">Only inside a folder shared with them; Write needs a Write share there.</span>
+      ${relays.length ? selField('invRelay', 'Their PC reaches the hub', [['', 'Directly'], ...relays.map((r) => [r.id, `Through relay ${r.name}`])], '') : ''}
+      <label class="fld"><span class="vlabel">Valid for (days)</span><input class="inp sm w-num" id="invDays" type="number" min="1" max="90" value="7"></label>
+      <span class="err" id="invErr" role="alert"></span>
+      <div class="sheet-acts"><button type="button" class="btn lg" data-sheet-close>Done</button><button type="button" class="btn pri lg" id="invGo">${ic('plus')}Invite</button></div>`
+      : vnote(members.length ? 'No team is running to invite to.' : 'No collaborator yet. Add a member under Users first.')}
+      ${overline('Open invites')}<div id="invList">${rows(iv.invites || [])}</div></div>` });
+    sh.classList.add('wide');
+    let acc = 'read';
+    const seg = $('#invAcc', sh);
+    if (seg) seg.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; $$('button', seg).forEach((x) => x.classList.remove('on')); b.classList.add('on'); acc = b.dataset.v; };
+    const redraw = async () => { $('#invList', sh).innerHTML = rows((await api('/invites')).invites || []); };
+    $('#invList', sh).onclick = (e) => { const b = e.target.closest('[data-inv-rm]'); if (!b) return;
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Withdraw: the code stops working'; return; }
+      run(async () => { await api(`/invites/${encodeURIComponent(b.dataset.invRm)}`, 'DELETE'); toast('Invite withdrawn'); await redraw(); }); };
+    const go = $('#invGo', sh); if (!go) return;
+    go.onclick = () => run(async () => {
+      const path = $('#invPath', sh).value.trim().replace(/\/+$/, ''), days = Math.floor(+$('#invDays', sh).value), role = $('#invRole', sh).value.trim();
+      const err = $('#invErr', sh); err.textContent = '';
+      if (!Number.isInteger(days) || days < 1 || days > 90) { err.textContent = 'Valid for: 1 to 90 days.'; return; }
+      try {
+        const relay = $('#invRelay', sh)?.value || '';
+        await post('/invites', { owner_id: $('#invUser', sh).value, team_id: $('#invTeam', sh).value, team_role: $('#invKind', sh).value, ...(role ? { role } : {}), folders: path ? [{ path, access: acc }] : [], days, ...(relay ? { relay_id: relay } : {}) });
+      } catch (e) { err.textContent = e.message; return; }
+      const who = $('#invUser', sh).selectedOptions[0]?.textContent || 'They';
+      toast(`Invite made. ${who} finds it on their Home`);
+      await redraw();
+    });
+  };
+}
+
+/* What waits on the collaborator's own Home (core's member.home slot), behind their sign-in. Text from the hub is escaped.
+   - A delegation: "Run <agent> for <operator>". The prompt is made when they first open it and held in the page only
+     (prompt), never stored. After a take-back the card says so until they dismiss it; a dismissed card stays gone in this browser.
+   - An invite: "Join <team> as <role>". Show the code opens a code for 30 minutes and voids the one before; the prompt beside
+     it is the invite's short prompt (docs/onboarding.md, "An invite gets the short prompt"). Both are held in the page only (code). */
+export function memberHome({ api, post, esc, ic, codeBox, toast, redraw }) {
+  const prompt = {}, code = {};
+  const R = { mine: '/me/delegations', prompt: (c) => `/me/delegations/${encodeURIComponent(c)}/prompt`, invites: '/me/invites', code: (v) => `/me/invites/${encodeURIComponent(v)}/code` };
+  const END = ['taken_back', 'ended'];
+  const seen = () => { try { return JSON.parse(localStorage.getItem('dlgSeen') || '[]'); } catch { return []; } };
+  const dismiss = (id) => { try { localStorage.setItem('dlgSeen', JSON.stringify([...seen(), id].slice(-50))); } catch { /* the card comes back on reload, which is harmless */ } };
+  /* How long the prompt still works, as core's checkout says it (its countdown updates spans marked data-co-cd). */
+  const leftTxt = (at) => { const s = Math.round((at - Date.now()) / 1000); if (!at || s <= 0) return 'Expired'; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return 'Expires in ' + (h >= 2 ? `${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`); };
+  /* Delegations first, then invites, each as { kind, item }; a list that cannot be read waits with nothing. */
+  const load = async () => {
+    const done = seen();
+    const [dl, iv] = await Promise.all([api(R.mine).catch(() => null), api(R.invites).catch(() => null)]);
+    return [...(dl?.delegations || []).filter((d) => !(END.includes(d.state) && done.includes(d.id))).map((item) => ({ kind: 'dlg', item })),
+      ...(iv?.invites || []).map((item) => ({ kind: 'inv', item }))];
+  };
+  function invCard(v) {
+    const C = code[v.id], what = `<div class="overline">Connect your PC</div><b>Join ${esc(v.team.name)} as ${esc(v.role)}</b><p class="hint">Your agent joins ${esc(v.project ? `${v.project} · ` : '')}${esc(v.team.name)} with what the operator approved. Paste the prompt into the agent on your PC; it asks you for the code.</p>`;
+    if (v.paired) return `<div class="card dlg-mu ok"><b>Your PC joined with this invite</b><p class="hint">The connector on your PC sets up the agent for ${esc(v.team.name)}.</p></div>`;
+    if (!C) return `<div class="card dlg-mu acc">${what}<div class="dlg-mu-acts"><button type="button" class="btn pri" data-mu-home="code" data-id="${esc(v.id)}">${ic('play')}Show the code</button></div><p class="hint">The code works for 30 minutes from when you open it.</p></div>`;
+    return `<div class="card dlg-mu acc">${what}<span class="vlabel">Prompt</span><div class="co-prompt">${codeBox(C.prompt || '', true)}</div>
+      <span class="vlabel">Code</span>${codeBox(C.code, true)}<p class="hint">Works once, until ${esc(new Date(C.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}. Pass it only to the installer; don't share it.</p>
+      <div class="dlg-mu-acts"><button type="button" class="btn" data-mu-home="code" data-id="${esc(v.id)}">${ic('rot')}New code</button></div></div>`;
+  }
+  function card(d) {
+    const who = esc(d.for || 'The administrator'), ag = esc(d.agent || 'an agent'), pc = esc(d.pc || 'a PC'), P = prompt[d.id], text = d.text ? `<p class="hint">${esc(d.text)}</p>` : '';
+    let tone = 'acc', body = '';
+    if (END.includes(d.state)) { tone = 'idle'; body = `<b>${d.state === 'taken_back' ? `${who} took ${ag} back` : esc(d.text || `${ag} is no longer lent to you`)}</b><div class="dlg-mu-acts"><button type="button" class="btn" data-mu-home="dismiss" data-id="${esc(d.id)}">Dismiss</button></div>`; }
+    else if (d.state === 'running') { tone = 'ok'; body = `<b>You run ${ag} for ${who}${d.pc ? ` on ${pc}` : ''}</b><p class="hint">It works in contributor mode: it reads, adds and edits its own items, and proposes changes to other people's work.</p>`; }
+    else if (P) body = `<b>Run ${ag} for ${who}</b><p class="co-warn">${ic('warn')}<span><b>It holds no key</b>, but it names your hub and folders. Paste it into Claude Code on ${pc}. Do not share it.</span></p>
+      <div class="co-prompt">${codeBox(P.text, true)}</div><p class="hint">Prompt: <span data-co-cd="${esc(P.expires_at || '')}">${leftTxt(P.expires_at)}</span></p>`;
+    else if (d.prompt_available) body = `<b>Run ${ag} for ${who}</b>${text}<div class="dlg-mu-acts"><button type="button" class="btn pri" data-mu-home="show" data-id="${esc(d.id)}">${ic('play')}Show the prompt</button></div><p class="hint">The prompt is made when you open it.</p>`;
+    else { tone = 'info'; body = `<b>Run ${ag} for ${who}</b>${text}`; }
+    return `<div class="card dlg-mu ${esc(tone)}">${body}</div>`;
+  }
+  async function act(kind, id) {
+    try {
+      if (kind === 'show') { const r = await post(R.prompt(id), {}), at = r.expires_at; prompt[id] = { text: r.prompt?.text ?? r.prompt ?? '', expires_at: typeof at === 'string' ? Date.parse(at) : at ?? null }; }
+      else if (kind === 'dismiss') dismiss(id);
+      else if (kind === 'code') { const r = await post(R.code(id), {}); code[id] = { code: r.code, prompt: r.connector_prompt, expires_at: r.pairing?.code_expires_at ?? Date.now() + 30 * 60_000 }; }
+      else return;
+    } catch (e) { toast(e.message, true); }
+    await redraw();
+  }
+  return { load, html: (list) => (list || []).map((x) => (x.kind === 'inv' ? invCard(x.item) : card(x.item))).join(''), act };
+}

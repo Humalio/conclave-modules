@@ -1,19 +1,17 @@
-import { CEILING_ACTIONS } from '../admin/routing.js';
+import { CEILING_ACTIONS, type RouteKit, type AdminDeps, recheckAdmin, normFolder, KeyError } from '../modules/api.js';
+import { Approvals } from './approvals.js';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { RouteKit } from '../modules/registry.js';
-import type { AdminDeps } from '../admin/api.js';
-import { recheckAdmin } from '../admin/resetApi.js';
-import { normFolder } from '../admin/operatorAccounts.js';
-import { KeyError } from '../keys/keys.js';
 import { registerUsersApi, type Users } from './accounts.js';
 import { ProjectInvites, registerProjectInviteApi } from './projectInvite.js';
 import { SwitchEffects } from './switchEffects.js';
 import { registerInviteRoutes } from './invites.js';
+import { registerMemberBoard } from './memberBoard.js';
 
 export function registerPeopleRoutes({ api, d: deps, actor }: RouteKit, users: Users): void {
   const d: AdminDeps = deps;
   const { db, audit, loginLimit, config } = d;
+  registerMemberBoard(api, { db, keys: d.keys, teams: d.teams, attachments: d.taskAttachments });
   registerInviteRoutes(api, { keys: d.keys, onboarding: d.onboarding, files: d.clientFiles, config, connector: d.connector, relays: d.relays, hubCertificate: d.hubCertificate, releases: d.releaseCache ?? null }, actor);
   const body = <T extends z.ZodType>(schema: T, req: FastifyRequest): z.infer<T> => schema.parse(req.body ?? {});
   // ───── users ─────
@@ -33,8 +31,11 @@ export function registerPeopleRoutes({ api, d: deps, actor }: RouteKit, users: U
   });
   registerUsersApi(api, users, actor, d.ownerScope, db, (userId, grants, a, before, after, sw) => {
     // His own vault folder carries a hub mark naming him as owner while he is Independent (ADR-016); leaving the preset lifts the mark.
-    db.prepare('UPDATE vault_folder_flags SET owner_user_id=NULL WHERE owner_user_id=?').run(userId);
-    for (const g of grants) if (g.collab === 'independent') for (const f of g.vault_folders ?? []) db.prepare('INSERT INTO vault_folder_flags(path,restricted,set_by,set_at,owner_user_id) VALUES (?,0,NULL,?,?) ON CONFLICT(path) DO UPDATE SET owner_user_id=excluded.owner_user_id').run(normFolder(f), Date.now(), userId);
+    db.prepare('DELETE FROM user_folder_owners WHERE user_id=?').run(userId);
+    for (const g of grants) if (g.collab === 'independent') for (const f of g.vault_folders ?? []) {
+      db.prepare('INSERT INTO vault_folder_flags(path,restricted,set_by,set_at) VALUES (?,0,NULL,?) ON CONFLICT(path) DO NOTHING').run(normFolder(f), Date.now());
+      db.prepare('INSERT INTO user_folder_owners(path,user_id) VALUES (?,?) ON CONFLICT(path) DO UPDATE SET user_id=excluded.user_id').run(normFolder(f), userId);
+    }
     // An Independent person's workspace is walled (ADR-016): saving his grant walls it, audited like any wall change.
     // The operator's choice of project-level items to move into the other part runs in the same transaction (docs/blueprint.md section 3.1).
     const wanted = toWall(grants);
@@ -67,13 +68,15 @@ export function registerPeopleRoutes({ api, d: deps, actor }: RouteKit, users: U
 
   registerProjectInviteApi(api, new ProjectInvites({ db, audit, users, teams: d.teams, blueprint: d.blueprint, onboarding: d.onboarding, hubUrl: config.publicUrl }), actor);
   const idOf = (req: FastifyRequest) => (req.params as { id: string }).id;
-  api.get('/api/teams/:id/deciders', async (req) => d.routing.view(idOf(req)));
+  // The team's deciders and their limits (approvals.ts): this module made the hub's approvals, so they are its own.
+  const deciders = d.approvals as Approvals;
+  api.get('/api/teams/:id/deciders', async (req) => deciders.view(idOf(req)));
   api.put('/api/teams/:id/deciders', async (req) => {
     const b = z.object({
       user_ids: z.array(z.string().max(100)).max(50),
       ceiling: z.object({ actions: z.array(z.enum(CEILING_ACTIONS as [string, ...string[]])).min(1).max(20).optional(), folders: z.array(z.string().max(1024)).min(1).max(50).nullable().optional(), max_hours: z.number().int().optional() }).nullable().optional(),
     }).parse(req.body ?? {});
-    return d.routing.setDeciders(idOf(req), b.user_ids, b.ceiling, actor(req));
+    return deciders.setDeciders(idOf(req), b.user_ids, b.ceiling, actor(req));
   });
 
 

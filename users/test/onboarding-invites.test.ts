@@ -10,12 +10,9 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { SUSPENDED_PC_LINE } from '../src/connector/identity.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, type Config, SUSPENDED_PC_LINE, testConfig, adminLogin, testCa } from './moduleTestApi.js';
+import { invitesOf } from '../src/users/inviteLinks.js';
 // @ts-expect-error plain JS test helper
-import { testCa } from './test-ca.mjs';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -131,7 +128,7 @@ describe('an invite', () => {
     const no2fa = await call(s, 'POST', `/me/invites/${inv.id}/code`);
     expect([no2fa.status, no2fa.body.error]).toEqual([403, 'totp_required']);
     // The service refuses on its own too, behind the console's gate.
-    expect(() => app.onboarding.openInviteCode(inv.id, m.id)).toThrow(/two-factor/);
+    expect(() => invitesOf(app.onboarding).openCode(inv.id, m.id)).toThrow(/two-factor/);
     app.db.prepare("UPDATE admin_users SET totp_secret='test' WHERE id=?").run(m.id);
     const o = await call(s, 'POST', `/me/invites/${inv.id}/code`);
     expect(o.status, JSON.stringify(o.body)).toBe(200);
@@ -206,7 +203,7 @@ describe('an invite', () => {
     const r = await pcCall('POST', '/onboard/module-request', { key, body: { kind:'accept_enrollment', record:inv.id,  folders: [{ path: '/vault', access: 'write' }], goal: 'Mine now.' } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.state).toBe('approved');
-    const slot = app.db.prepare('SELECT s.agent_id, s.ceiling, a.owner_user_id owner FROM onboarding_slots s JOIN agents a ON a.id=s.agent_id JOIN onboarding_requests q ON q.id=s.request_id WHERE q.app_credential_id=(SELECT id FROM credentials WHERE machine_id=(SELECT machine_id FROM onboarding_invites WHERE id=?) AND kind=\'app_key\' AND status=\'active\')').all(inv.id) as { agent_id: string; ceiling: string; owner: string }[];
+    const slot = app.db.prepare('SELECT s.agent_id, s.ceiling, o.user_id owner FROM onboarding_slots s LEFT JOIN user_agent_owners o ON o.agent_id=s.agent_id JOIN onboarding_requests q ON q.id=s.request_id WHERE q.app_credential_id=(SELECT id FROM credentials WHERE machine_id=(SELECT machine_id FROM onboarding_invites WHERE id=?) AND kind=\'app_key\' AND status=\'active\')').all(inv.id) as { agent_id: string; ceiling: string; owner: string }[];
     expect(slot).toHaveLength(1);
     expect(slot[0]!.owner).toBe(m.id);
     expect(slot[0]!.ceiling).not.toMatch(/"\/vault\/?\*?"/);

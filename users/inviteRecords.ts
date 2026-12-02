@@ -1,6 +1,17 @@
-import type { Db } from '../db/db.js';
-import type { InviteRecords } from '../onboarding/inviteRecords.js';
-import type { InviteRow } from '../onboarding/onboarding.js';
+import type { Db } from '../modules/api.js';
+
+/** A collaborator invite (core migration 0171, the Users module's table since). */
+export interface InviteRow { id: string; team_id: string; role: string; team_role: string; owner_user_id: string; folders: string; template_id: string | null; bound: number; relay_id: string | null; created_by: string | null; created_at: number; expires_at: number; status: 'open' | 'redeemed' | 'revoked' | 'expired'; machine_id: string | null; code_opened_at: number | null; request_id: string | null; agent_id: string | null; redeemed_at: number | null; ended_at: number | null; ended_by: string | null }
+export interface InviteRecords {
+  get(id: string): InviteRow | undefined;
+  byMachine(pc: string, status?: 'open' | 'redeemed', except?: string): InviteRow | undefined;
+  list(owner?: string): InviteRow[];
+  insert(row: Pick<InviteRow, 'id' | 'team_id' | 'role' | 'team_role' | 'owner_user_id' | 'folders' | 'template_id' | 'bound' | 'relay_id' | 'created_by' | 'created_at' | 'expires_at'>): void;
+  end(id: string, status: 'expired' | 'revoked', at: number, actor?: string | null): void;
+  assignPc(id: string, pc: string): void;
+  codeOpened(id: string, at: number): void;
+  redeem(id: string, request: string, agent: string, at: number): void;
+}
 
 export function accountInviteRecords(db: Db): InviteRecords {
   return {

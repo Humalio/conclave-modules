@@ -7,9 +7,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 import { loadAccountScope } from '../src/users/accountScope.js';
-import { testConfig, adminLogin } from './hub.js';
 
 let app: App, base = '', admin = { cookie: '', csrf: '' };
 const api = async (method: string, path: string, body?: unknown) => {
@@ -67,7 +66,7 @@ describe('vault people', () => {
     for (const f of ['/Papers/', '/Papers/Drafts/', '/Papers/Reviews/', '/Papers/Hush/', '/Other/', '/Nowhere/']) {
       const listed = new Map((await people(f)).map((p) => [p.user_id, p]));
       for (const id of users) {
-        const row = app.db.prepare('SELECT external FROM admin_users WHERE id=?').get(id) as { external: number };
+        const row = app.users.facts(id);
         const scope = loadAccountScope(app.db, id, !!row.external);
         const reaches = scope.canSee(f, true) || scope.isAncestor(f).some((g) => scope.canSee(g, true));
         expect(listed.has(id), `${f} ${id}`).toBe(reaches);

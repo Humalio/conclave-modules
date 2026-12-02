@@ -2,10 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { buildApp } from '../src/app.js';
-import { BUILTIN_MODULES } from '../src/modules/builtin.js';
-import { ModuleRegistry } from '../src/modules/registry.js';
-import { ADMIN_PASSWORD, ADMIN_USERNAME, testConfig } from './hub.js';
+import { buildApp, BUILTIN_MODULES, ModuleRegistry, ADMIN_PASSWORD, ADMIN_USERNAME, testConfig } from './moduleTestApi.js';
 
 it('disables additional accounts while the provider is absent and retains them for a restart', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'accounts-restart-'));
@@ -33,9 +30,17 @@ it('disables additional accounts while the provider is absent and retains them f
       .run(team, user.id, Date.now() + 86_400_000);
     app.db.prepare('INSERT INTO user_team_text(user_id,team_id,set_at) VALUES(?,?,1)').run(user.id, team);
     app.db.prepare('INSERT INTO bp_member_writes(user_id,project_id,at) VALUES(?,?,1)').run(user.id, project.id);
+    app.db.prepare("INSERT INTO agents(id,label,created_at) VALUES('agent_owned','Owned agent',1)").run();
+    app.db.prepare("INSERT INTO user_agent_owners(agent_id,user_id) VALUES('agent_owned',?)").run(user.id);
+    app.db.prepare('INSERT INTO user_shared_boards(project_id) VALUES(?)').run(project.id);
+    app.db.prepare('INSERT INTO user_member_events(event_id) SELECT MAX(id) FROM audit_events').run();
+    app.db.prepare("INSERT INTO tasks(id,team_id,title,created_at,updated_at) VALUES('task_owned',?,'Owned task',1,1)").run(team);
+    app.db.prepare("INSERT INTO user_task_origins(task_id,user_id) VALUES('task_owned',?)").run(user.id);
     const snapshot = () => Object.fromEntries(tables.map((table) => [table, app.db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all()]));
     const before = snapshot();
-    expect(Object.values(before).map((rows) => rows.length)).toEqual(tables.map(() => 1));
+    // Checkout delegates, vault folder owners and vault reader owners stay empty here.
+    const empty = ['user_checkout_delegates', 'user_folder_owners', 'user_reader_owners'];
+    expect(Object.values(before).map((rows) => rows.length)).toEqual(tables.map((table) => empty.includes(table) ? 0 : 1));
     expect((await login('legacy-reader', password)).statusCode).toBe(200);
     await app.close();
     const modules = new ModuleRegistry(core);

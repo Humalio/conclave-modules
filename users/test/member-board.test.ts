@@ -8,10 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import type { Who } from '../src/teams/teams.js';
-import { testConfig, adminLogin, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, type Config, type Who, testConfig, adminLogin, ADMIN_PASSWORD } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -77,9 +74,16 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); });
 
 describe('members can see the task board', () => {
-  it('is off by default: the member gets 403 board_denied and the project says member_board false', async () => {
+  it('is served by the Users module, which opens it to members through People.readyRoutes', () => {
+    expect(app.fastify.hasRoute({ method: 'GET', url: '/api/projects/:id/board' })).toBe(true);
+    expect(app.fastify.hasRoute({ method: 'GET', url: '/api/projects/:id/board/:taskId' })).toBe(true);
+    expect(app.users.readyRoutes.has('GET /api/projects/:id/board')).toBe(true);
+    expect(app.users.readyRoutes.has('GET /api/projects/:id/board/:taskId')).toBe(true);
+  });
+
+  it('is off by default: the member gets 403 board_denied and the project says board_shared false', async () => {
     const list = (await call(ana, 'GET', '/projects')).body.projects;
-    expect(list.find((p: any) => p.id === P.CNV.id).member_board).toBe(false);
+    expect(list.find((p: any) => p.id === P.CNV.id).board_shared).toBe(false);
     const r = await call(ana, 'GET', `/projects/${P.CNV.id}/board`);
     expect(r.status).toBe(403);
     expect(r.body.error).toBe('board_denied');
@@ -91,22 +95,22 @@ describe('members can see the task board', () => {
     expect(r.status).toBe(200);
     expect(r.body.member_board).toBe(false);
     expect((await call(admin, 'GET', '/projects/prj_nope/board')).status).toBe(404);
-    expect((await call(ana, 'PATCH', `/projects/${P.CNV.id}`, { member_board: true })).status).toBe(403);
-    expect(app.blueprint.project(P.CNV.id)!.member_board).toBe(0);
-    expect((await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { member_board: 'yes' })).status).toBe(400);
+    expect((await call(ana, 'PATCH', `/projects/${P.CNV.id}`, { board_shared: true })).status).toBe(403);
+    expect(app.blueprint.project(P.CNV.id)!.board_shared).toBe(0);
+    expect((await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { board_shared: 'yes' })).status).toBe(400);
   });
 
   it('on: the member reads the board, read only, without the operator queue or any ids but task ids', async () => {
-    const set = await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { member_board: true });
+    const set = await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { board_shared: true });
     expect(set.status).toBe(200);
     const audit = app.db.prepare("SELECT details FROM audit_events WHERE action='blueprint.member_board'").all() as { details: string }[];
     expect(audit.length).toBe(1);
     expect(JSON.parse(audit[0]!.details)).toMatchObject({ from: false, to: true });
-    expect((await call(ana, 'GET', '/projects')).body.projects[0].member_board).toBe(true);
+    expect((await call(ana, 'GET', '/projects')).body.projects[0].board_shared).toBe(true);
     // The admin's team settings read the switch from the team summary.
     const teams = (await call(admin, 'GET', '/teams')).body.teams as any[];
-    expect(teams.find((t) => t.id === P.CNV.team).member_board).toBe(true);
-    expect(teams.find((t) => t.id === P.BRZ.team).member_board).toBe(false);
+    expect(teams.find((t) => t.id === P.CNV.team).board_shared).toBe(true);
+    expect(teams.find((t) => t.id === P.BRZ.team).board_shared).toBe(false);
 
     const r = await call(ana, 'GET', `/projects/${P.CNV.id}/board`);
     expect(r.status).toBe(200);
@@ -162,7 +166,8 @@ describe('members can see the task board', () => {
     expect((await call(ana, 'GET', `/projects/${P.CNV.id}/board`)).status).toBe(200);
     // Ana becomes external (2FA marked as set up, so the session stays usable); the grant and the switch stay as they are.
     const id = (app.db.prepare("SELECT id FROM admin_users WHERE username='ana'").get() as { id: string }).id;
-    app.db.prepare("UPDATE admin_users SET external=1, totp_secret='x' WHERE id=?").run(id);
+    app.db.prepare("UPDATE admin_users SET totp_secret='x' WHERE id=?").run(id);
+    app.db.prepare('UPDATE user_accounts SET external=1 WHERE user_id=?').run(id);
     try {
       const r = await call(ana, 'GET', `/projects/${P.CNV.id}/board`);
       expect(r.status).toBe(403);
@@ -170,7 +175,8 @@ describe('members can see the task board', () => {
       expect(r.text).toBe(nope.text);
       expect((await call(ana, 'GET', `/projects/${P.CNV.id}/board/${P.CNV.tasks.open}`)).text).toBe(nope.text);
     } finally {
-      app.db.prepare('UPDATE admin_users SET external=0, totp_secret=NULL WHERE id=?').run(id);
+      app.db.prepare('UPDATE admin_users SET totp_secret=NULL WHERE id=?').run(id);
+      app.db.prepare('UPDATE user_accounts SET external=0 WHERE user_id=?').run(id);
     }
     expect((await call(ana, 'GET', `/projects/${P.CNV.id}/board`)).status).toBe(200);
   });
@@ -182,7 +188,7 @@ describe('members can see the task board', () => {
   });
 
   it('off again closes it at once', async () => {
-    expect((await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { member_board: false })).status).toBe(200);
+    expect((await call(admin, 'PATCH', `/projects/${P.CNV.id}`, { board_shared: false })).status).toBe(200);
     expect((await call(ana, 'GET', `/projects/${P.CNV.id}/board`)).status).toBe(403);
   });
 });

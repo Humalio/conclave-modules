@@ -1,8 +1,8 @@
-import type { Contributes } from '../modules/contributions.js';
-import type { CardState } from '../assistant/cards.js';
+import type { Contributes, CardState } from '../modules/api.js';
+import { ACCOUNTS } from './peopleSql.js';
 
 const grants = (table: string): CardState => ({ need: true, queries: (p) => [
-  ['SELECT id, role, status, external, expires_at FROM admin_users WHERE id=?', p['id']!],
+  [`SELECT id, role, status, external, expires_at FROM ${ACCOUNTS} admin_users WHERE id=?`, p['id']!],
   [`SELECT * FROM ${table} WHERE user_id=? ORDER BY 1, 2`, p['id']!],
 ] });
 
@@ -13,6 +13,8 @@ export const accountContributions: Contributes = {
     'PUT /api/users/:id/grants': grants('user_project_grants'),
   },
   "adminScopes": {
+    "GET /api/projects/:id/board": "filtered",
+    "GET /api/projects/:id/board/:taskId": "filtered",
     "GET /api/vault/people": "admin",
     "GET /api/me/invites": "self",
     "POST /api/me/invites/:id/code": "self",
@@ -44,6 +46,8 @@ export const accountContributions: Contributes = {
   "assistantTags": {
     "GET /api/vault/people": "read",
     "GET /api/invites": "read",
+    "GET /api/projects/:id/board": "read",
+    "GET /api/projects/:id/board/:taskId": "read",
     "GET /api/projects/:id/invite-options": "read",
     "GET /api/projects/:id/invites": "read",
     "GET /api/teams/:id/deciders": "read",

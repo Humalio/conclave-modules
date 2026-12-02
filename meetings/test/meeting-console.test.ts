@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BROWSER, drawn } from './headless-browser.js';
+import { BROWSER, drawn } from './moduleTestApi.js';
 
 const source = readFileSync(new URL('../src/meetings/console.js', import.meta.url), 'utf8');
 const install = new Function(source.replace('export default function install', 'function install') + '\nreturn install;')();
@@ -64,6 +64,36 @@ describe('Meeting brief console', () => {
       { label: 'New meeting', group: 'briefings' }, { label: 'Meeting schedule', group: 'briefings', section: 'read' },
     ]);
     expect(await projectMenu({ project: { id: 'portfolio', ecosystem: true } })).toEqual([]);
+  });
+
+  it('leaves out an empty schedule section, and shows one line when there are no meetings', async () => {
+    const schedule = async (meetings: unknown[]) => {
+      const views: Record<string, (arg: string) => Promise<{ t: string; a: string; b: string }>> = {};
+      install({
+        api: async () => ({ meetings }), me: () => ({ role: 'admin' }), addProjectMenuItem() {}, addProjectOverviewLine() {},
+        components: {
+          esc: String, ic: () => '', dt: (at: number) => 'at ' + at, routeOf: () => '#fixture',
+          overline: (label: string) => `<h3>${label}</h3>`, row: ({ title }: { title: string }) => `<a>${title}</a>`,
+          none: (icon: string, text: string) => `<div class="empty">${icon}:${text}</div>`,
+        },
+        registerScreen(name: string, render: (arg: string) => Promise<{ t: string; a: string; b: string }>) { views[name] = render; },
+      });
+      return views['meeting-list']('project');
+    };
+    const later = Date.now() + 86_400_000, earlier = Date.now() - 86_400_000;
+    const empty = await schedule([]);
+    expect(empty.b).toBe('<div class="empty">clock:No meetings yet</div>');
+    expect(empty.a).toContain('New meeting');
+    const pastOnly = await schedule([{ id: 'm1', meeting_at: earlier, status: 'held', people: ['One'] }]);
+    expect(pastOnly.b).toContain('<h3>Past</h3>');
+    expect(pastOnly.b).not.toContain('Upcoming');
+    expect(pastOnly.b).not.toContain('class="empty"');
+    expect(pastOnly.b).toContain('Manage past meetings');
+    const upcomingOnly = await schedule([{ id: 'm2', meeting_at: later, status: 'planned', people: ['Two'] }]);
+    expect(upcomingOnly.b).toContain('<h3>Upcoming</h3>');
+    expect(upcomingOnly.b).not.toContain('Past');
+    const both = await schedule([{ id: 'm1', meeting_at: earlier, status: 'held', people: [] }, { id: 'm2', meeting_at: later, status: 'planned', people: [] }]);
+    expect(both.b.indexOf('<h3>Upcoming</h3>')).toBeLessThan(both.b.indexOf('<h3>Past</h3>'));
   });
 
   it('shows the original request and its delivery failure without an empty chat panel', async () => {

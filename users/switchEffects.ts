@@ -4,10 +4,7 @@
  * (blocked with a reason when none can take them). `stops` is the preview and `apply` the save: the same list, so the preview never promises more or
  * less than the save does. `apply` runs inside the grant save's transaction.
  */
-import type { Db } from '../db/db.js';
-import type { Teams } from '../teams/teams.js';
-import type { Actor } from '../audit/audit.js';
-import type { GrantView } from '../admin/operatorAccounts.js';
+import type { Db, Teams, Actor, GrantView } from '../modules/api.js';
 
 /** What a switch compares: the parts of a grant that decide what he may do in a team. */
 export type SwitchGrant = Pick<GrantView, 'project_id' | 'collab' | 'collab_role' | 'contribute' | 'delegation'>;
@@ -47,7 +44,7 @@ export class SwitchEffects {
       const agents: SwitchStops['agents'] = [];
       for (const t of lose) {
         if (!this.db.prepare('SELECT 1 x FROM teams WHERE id=? AND project_id=?').get(t, b.project_id)) continue;
-        for (const m of this.db.prepare('SELECT m.agent_id, a.label FROM team_members m JOIN agents a ON a.id=m.agent_id WHERE m.team_id=? AND m.removed_at IS NULL AND a.owner_user_id=?').all(t, userId) as { agent_id: string; label: string }[]) {
+        for (const m of this.db.prepare('SELECT m.agent_id, a.label FROM team_members m JOIN agents a ON a.id=m.agent_id JOIN user_agent_owners o ON o.agent_id=a.id WHERE m.team_id=? AND m.removed_at IS NULL AND o.user_id=?').all(t, userId) as { agent_id: string; label: string }[]) {
           agents.push({ agent_id: m.agent_id, label: m.label, team_id: t, team: this.teamName(t),
             tasks: this.db.prepare(`SELECT id, title, status FROM tasks WHERE team_id=? AND assignee_agent_id=? AND status IN ${ACTIVE} ORDER BY created_at`).all(t, m.agent_id) as SwitchStops['agents'][number]['tasks'],
             reviews: this.db.prepare("SELECT id, title FROM tasks WHERE team_id=? AND reviewer_agent_id=? AND status NOT IN ('approved','done','cancelled','discarded','backlog') ORDER BY created_at").all(t, m.agent_id) as { id: string; title: string }[] });

@@ -10,13 +10,8 @@ import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import type { Who } from '../src/teams/teams.js';
-import { MEMBER_READY } from '../src/admin/scopes.js';
-import { ALL_SCOPES } from './builtins.js';
-import { totp } from '../src/util/crypto.js';
-import { testConfig, adminLogin, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, type Config, type Who, ALL_SCOPES, totp, testConfig, adminLogin, ADMIN_PASSWORD } from './moduleTestApi.js';
+import { MEMBER_READY } from '../src/users/readyRoutes.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';

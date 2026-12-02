@@ -7,10 +7,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { totp } from '../src/util/crypto.js';
-import { testConfig, adminLogin, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, type Config, totp, testConfig, adminLogin, ADMIN_PASSWORD } from './moduleTestApi.js';
+const ROLE = "(CASE WHEN actor_kind<>'admin' THEN NULL WHEN EXISTS (SELECT 1 FROM user_member_events WHERE event_id=audit_events.id) THEN 'member' ELSE 'admin' END) AS actor_role";
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -24,7 +22,7 @@ const call = async (who: S, method: string, path: string, body?: unknown) => {
 };
 const login = (username: string, code?: string): Promise<S> => adminLogin(base, username, username === 'admin' ? ADMIN_PASSWORD : PW, code);
 type Row = { action: string; actor_id: string; actor_role: string; target_kind: string; target_id: string; details: Record<string, unknown> };
-const rows = (action: string): Row[] => (app.db.prepare('SELECT * FROM audit_events WHERE action=? ORDER BY id').all(action) as any[])
+const rows = (action: string): Row[] => (app.db.prepare(`SELECT *, ${ROLE} FROM audit_events WHERE action=? ORDER BY id`).all(action) as any[])
   .map((r) => ({ ...r, details: JSON.parse(r.details ?? '{}') }));
 
 let project = '', room = '', anaId = '', jonasId = '';

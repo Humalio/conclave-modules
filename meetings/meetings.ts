@@ -1,13 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { tx, type Db } from '../db/db.js';
-import { KeyError } from '../keys/keys.js';
-import type { Keys } from '../keys/keys.js';
-import type { Audit, Actor } from '../audit/audit.js';
-import type { OperatorAccounts, ProjectPerson } from '../admin/operatorAccounts.js';
-import type { Teams } from '../teams/teams.js';
-import type { LeakGuard } from '../guard/leakGuard.js';
-import type { Blueprint } from '../blueprint/blueprint.js';
-import type { Connector } from '../connector/connector.js';
+import {
+  tx, type Db, KeyError, type Keys, type Audit, type Actor, type People, type ProjectPerson, type Teams, type LeakGuard,
+  type Blueprint, type Connector,
+} from '../modules/api.js';
 import type { ResearchBrief } from './module.js';
 import { BRIEF_LIMIT, COMPARISON_PROMPT, PROMPT_LIMIT } from './preparation.js';
 
@@ -34,7 +29,7 @@ export type Comparison = {
 type Connection = { item_a: string; item_b: string; relation: Relation; direction?: Direction; sentence: string; comparison?: Comparison };
 type Pair = { id: string; item_a: string; item_b: string; relation: Relation; direction: Direction | null; sentence: string; state: string; reviewed_by: string | null; reviewed_at: number | null; comparison: string | null };
 type Step = { id: string; title: string; owner_id: string; target_at: number | null; task_id: string | null; milestone_key: string | null; state: string; task_status?: string };
-export type MeetingDeps = { guard: LeakGuard; db: Db; audit: Audit; keys: Keys; users: OperatorAccounts; teams: Teams; blueprint: Blueprint; connector?: Connector };
+export type MeetingDeps = { guard: LeakGuard; db: Db; audit: Audit; keys: Keys; users: People; teams: Teams; blueprint: Blueprint; connector?: Connector };
 const briefSections = (brief: ResearchBrief) => [
   ...brief.programmes.flatMap((programme)=>[programme,...programme.lines]),...brief.chain,
   ...(brief.cases ?? []).flatMap((entry)=>[entry,...entry.views.flatMap((view)=>view.readings.flatMap((reading)=>reading.evidence))]),
@@ -187,7 +182,7 @@ export class Meetings {
     // instructions, so they do not narrow what the meeting's Blueprint readers can see.
     // Vault files are resolved separately by Blueprint and are never included here.
     const rows = this.db.prepare(`SELECT i.id,i.key,i.kind,i.title,i.team_id,t.name team_name,i.status,i.updated_at,i.archived,
-      CASE WHEN i.created_by_kind IN ('member','operator') THEN i.created_by_id ELSE a.owner_user_id END owner_id
+      CASE WHEN i.created_by_kind IN ('member','operator') THEN i.created_by_id ELSE ${this.d.users.sql.agentOwner('a.id')} END owner_id
       FROM bp_items i LEFT JOIN agents a ON i.created_by_kind='agent' AND a.id=i.created_by_id LEFT JOIN teams t ON t.id=i.team_id
       WHERE i.project_id=? AND i.deleted_at IS NULL
       AND (?='' OR instr(lower(i.key || ' ' || i.title || ' ' || coalesce(i.body,'')),lower(?))>0)
@@ -195,7 +190,7 @@ export class Meetings {
       .all(m.project_id,search,search) as Work[];
     const tasks = people.length>=2 && people.every((person)=>person.components.includes('tasks'))
       ? this.db.prepare(`SELECT task.id,'task' kind,task.title,task.team_id,team.name team_name,task.status,task.updated_at,
-        COALESCE(task.origin_owner_id,a.owner_user_id) owner_id FROM tasks task JOIN teams team ON task.team_id=team.id
+        COALESCE(${this.d.users.sql.taskOrigin('task.id')},${this.d.users.sql.agentOwner('a.id')}) owner_id FROM tasks task JOIN teams team ON task.team_id=team.id
         LEFT JOIN agents a ON a.id=COALESCE(task.assignee_agent_id,task.created_by_agent)
         WHERE team.project_id=? AND (?='' OR instr(lower(task.title || ' ' || coalesce(task.description,'') || ' ' || coalesce(task.summary,'')),lower(?))>0)
         ORDER BY task.updated_at DESC,task.id`).all(m.project_id,search,search) as Work[] : [];
@@ -418,9 +413,13 @@ export class Meetings {
     return this.postMessage(this.agentMeeting(agent,meeting).m,{kind:'agent',id:agent},input);
   }
 
+  /** A page of the chat. A person's name comes through the People interface (core modules/people.ts), an agent's from its label. */
   private readMessages(meeting: string, after: number, limit = 100) {
-    return this.db.prepare("SELECT c.seq,c.body,c.created_at,c.agent_id,COALESCE(NULLIF(u.display_name,''),u.username,a.label,'Former participant') sender FROM meeting_messages c LEFT JOIN admin_users u ON u.id=c.user_id LEFT JOIN agents a ON a.id=c.agent_id WHERE c.meeting_id=? AND c.seq>? ORDER BY c.seq LIMIT ?")
-      .all(meeting,after,limit) as { seq:number;body:string;created_at:number;agent_id:string|null;sender:string }[];
+    const rows = this.db.prepare('SELECT c.seq,c.body,c.created_at,c.agent_id,c.user_id,a.label FROM meeting_messages c LEFT JOIN agents a ON a.id=c.agent_id WHERE c.meeting_id=? AND c.seq>? ORDER BY c.seq LIMIT ?')
+      .all(meeting,after,limit) as { seq:number;body:string;created_at:number;agent_id:string|null;user_id:string|null;label:string|null }[];
+    const names = new Map<string, string | null>();
+    const nameOf = (id: string) => names.has(id) ? names.get(id)! : names.set(id, this.d.users.displayName(id)).get(id)!;
+    return rows.map(({ user_id, label, ...r }) => ({ ...r, sender: (user_id ? nameOf(user_id) : null) ?? label ?? 'Former participant' }));
   }
 
   messages(project: string, meeting: string, actor: Actor, after = 0) {

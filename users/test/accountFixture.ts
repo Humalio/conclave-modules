@@ -1,4 +1,4 @@
-import type { Db } from '../src/db/db.js';
+import type { Db } from './moduleTestApi.js';
 
 export interface AccountFixture {
   collection: string;

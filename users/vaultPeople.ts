@@ -4,10 +4,9 @@
  * listed when their scope can see the folder (or something inside it), and Read or Contribute is what the deepest folder
  * grant decides, exactly as a save of that grant would give them.
  */
-import type { Db } from '../db/db.js';
+import { type Db, normFolder, reservedPrefixes } from '../modules/api.js';
 import { loadAccountScope } from './accountScope.js';
-import { normFolder } from '../admin/operatorAccounts.js';
-import { reservedPrefixes } from '../policy/engine.js';
+import { ACCOUNTS } from './peopleSql.js';
 
 export type Reach = {
   /** A folder grant on this folder or above it, a folder grant on a folder inside it, or a project's folder. */
@@ -22,7 +21,7 @@ export type PersonReach = { user_id: string; username: string; display_name: str
 /** Every active member who reaches `folder` or something inside it, with how. Admins reach everything and are not listed. */
 export function peopleAt(db: Db, folder: string): PersonReach[] {
   const F = normFolder(folder);
-  const users = db.prepare(`SELECT id, username, display_name, external FROM admin_users WHERE role='member' AND status='active' ORDER BY lower(COALESCE(display_name, username))`).all() as
+  const users = db.prepare(`SELECT id, username, display_name, external FROM ${ACCOUNTS} admin_users WHERE role='member' AND status='active' ORDER BY lower(COALESCE(display_name, username))`).all() as
     { id: string; username: string; display_name: string | null; external: number }[];
   const out: PersonReach[] = [];
   for (const u of users) {

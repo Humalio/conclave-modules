@@ -8,8 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin, ADMIN_PASSWORD } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 const REFUSAL = 'This team has no reviewer. Add a reviewer agent or a Decider.';

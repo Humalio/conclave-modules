@@ -7,9 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
-import { BpRouting, heldForAdmin } from '../src/admin/bpRouting.js';
+import { buildApp, type App, testConfig, adminLogin, BpRouting, heldForAdmin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -167,7 +165,7 @@ describe('a collaborator who decides for their own workspace', () => {
 });
 
 describe('what still goes to the admin', () => {
-  const routeOf = (ops: unknown[], team: string | null) => new BpRouting(app.db, app.blueprint, app.routing).proposalTeam({ project_id: project, team_id: team, type: 'ops', ops } as never);
+  const routeOf = (ops: unknown[], team: string | null) => new BpRouting(app.db, app.blueprint, app.approvals).proposalTeam({ project_id: project, team_id: team, type: 'ops', ops } as never);
   it('a new line or module goes to the proposing team\'s deciders only when it lands in that team\'s part', () => {
     const line = { op: 'upsert', kind: 'line', key: 'L9', title: 'New track' };
     expect(routeOf([line], own)).toBe(own);

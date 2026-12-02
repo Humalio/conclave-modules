@@ -10,9 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
-import { FOLDER_CONTRIBUTE, FOLDER_READ } from '../src/policy/ownerScope.js';
+import { buildApp, type App, testConfig, adminLogin, FOLDER_CONTRIBUTE, FOLDER_READ } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '', admin = { cookie: '', csrf: '' }, appKey = '', project = '', team = '', other = '', otherTeam = '';

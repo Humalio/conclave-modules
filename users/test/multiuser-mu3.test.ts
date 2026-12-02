@@ -6,10 +6,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import type { Who } from '../src/teams/teams.js';
-import { testConfig, adminLogin, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, type Config, type Who, testConfig, adminLogin, ADMIN_PASSWORD } from './moduleTestApi.js';
+import type { Approvals } from '../src/users/approvals.js';
+const ROLE = "(CASE WHEN actor_kind<>'admin' THEN NULL WHEN EXISTS (SELECT 1 FROM user_member_events WHERE event_id=audit_events.id) THEN 'member' ELSE 'admin' END) AS actor_role";
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -33,7 +32,7 @@ const mk = (label: string): A => {
 };
 const who = (a: A): Who => ({ agentId: a.id, credId: a.cred, tokenHash: `th_${a.id}`, rules: app.keys.rulesFor(a.cred), cap: [] });
 const lastAudit = (action: string, target: string) => {
-  const r = app.db.prepare('SELECT * FROM audit_events WHERE action=? AND target_id=? ORDER BY id DESC LIMIT 1').get(action, target) as { details: string; actor_role: string } | undefined;
+  const r = app.db.prepare(`SELECT *, ${ROLE} FROM audit_events WHERE action=? AND target_id=? ORDER BY id DESC LIMIT 1`).get(action, target) as { details: string; actor_role: string } | undefined;
   return r ? { ...JSON.parse(r.details ?? '{}'), actor_role: r.actor_role } : null;
 };
 
@@ -89,6 +88,8 @@ describe('deciders and the ceiling (admin)', () => {
     expect(r.body).toMatchObject({ deciders: [danaId], active_deciders: [danaId], ceiling_is_default: true, ceiling: { max_s: 7 * 86400, folders: null } });
     expect(lastAudit('team.deciders_set', one)).toMatchObject({ before: { deciders: [] }, after: { deciders: [danaId] } });
     expect((await call(dana, 'GET', '/me')).body.deciding_now).toEqual([one]);
+    // Their Account page names their role from the module's word: core's member console has none of its own.
+    expect((await call(dana, 'GET', '/me')).body.role_label).toBe('Collaborator');
   });
 });
 
@@ -166,9 +167,9 @@ describe('questions', () => {
     const q = app.decisions.ask(who(coord), { team_id: one, question: 'Slow?' }).id;
     app.db.prepare('UPDATE decisions SET created_at=? WHERE id=?').run(Date.now() - 25 * 3600_000, q);
     const quick = app.decisions.ask(who(coord), { team_id: one, question: 'Due soon?', needed_by: Date.now() + 1000 }).id;
-    expect(app.routing.escalate()).toBe(1);
-    expect(app.routing.escalate(Date.now() + 2000)).toBe(1);
-    expect(app.routing.escalate(Date.now() + 2000)).toBe(0);
+    expect((app.approvals as Approvals).escalate()).toBe(1);
+    expect((app.approvals as Approvals).escalate(Date.now() + 2000)).toBe(1);
+    expect((app.approvals as Approvals).escalate(Date.now() + 2000)).toBe(0);
     expect(lastAudit('decision.escalated', q)).toMatchObject({ team: one, reason: 'no_answer_24h' });
     expect(lastAudit('decision.escalated', quick)).toMatchObject({ reason: 'needed_by' });
     const mine = (await needs(admin, 'decision'));

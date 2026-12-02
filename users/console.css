@@ -21,3 +21,23 @@
 @media (max-width:520px){
   .us-profile-fields,.us-agent-grid{grid-template-columns:minmax(0,1fr)}
 }
+/* Who decides, in team Settings (team.approvals slot): the deciders under the card's text, the file actions in two columns. */
+.ts-who{margin-top:var(--s2)}
+.ts-who>.lrow:first-child{border-top:0}
+.dec-acts{grid-template-columns:repeat(2,minmax(0,1fr));min-width:0}
+.dec-reset{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap}
+/* Delegate one agent (agent.delegate slot; docs/dashboard-ux.md "Delegate an agent"): the sheet's form and its progress body. */
+.dlg{display:flex;flex-direction:column;gap:var(--s3)}
+.dlg-p{margin:0;font:var(--t-body);color:var(--text)}
+.dlg-pc{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s2);min-width:0}
+.dlg-pc legend{padding:0;margin-bottom:var(--s2)}
+.dlg-pc .seg button:disabled{opacity:.5;cursor:not-allowed}
+.dlg-run{display:flex;flex-direction:column;gap:var(--s2)}
+.dlg-bar{height:4px;border-radius:2px;overflow:hidden;background:var(--line);position:relative}
+.dlg-bar i{position:absolute;inset:0 auto 0 0;width:35%;background:var(--accent);border-radius:2px;animation:dlgbar 1.4s ease-in-out infinite}
+@keyframes dlgbar{0%{left:-35%}100%{left:100%}}
+@media (prefers-reduced-motion:reduce){.dlg-bar i{animation:none;width:100%;opacity:.4}}
+.dlg-note{margin:var(--s2) 0 0;white-space:normal;overflow-wrap:anywhere}
+.dlg-sheet .co-prompt .code{max-height:40vh;overflow:auto;padding-right:56px}
+.dlg-loses ul{margin:var(--s1) 0 0;padding-left:var(--s5);color:var(--text-2)}
+@media (max-width:767.98px){.dlg-sheet .sheet-acts{flex-wrap:wrap}.dlg-sheet .sheet-acts .btn{flex:1 1 100%}}

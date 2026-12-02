@@ -8,8 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '', admin = { cookie: '', csrf: '' }, project = '', team = '', other = '';

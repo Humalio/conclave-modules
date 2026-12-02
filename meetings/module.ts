@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import { defineModule, MODULE_API } from '../modules/registry.js';
-import type { Db } from '../db/db.js';
-import type { LeakGuard } from '../guard/leakGuard.js';
+import { defineModule, MODULE_API, type Db, type LeakGuard } from '../modules/api.js';
 import { Meetings } from './meetings.js';
 import { BRIEF_LIMIT, PROMPT_LIMIT } from './preparation.js';
 
@@ -68,7 +66,7 @@ export default defineModule({
   placements: { sidebar: false, projectMenu: true, projectOverview: true, memberProject: 'blueprint' },
   console: { nav: [], screens: ['meeting','meeting-list'] },
   tables: ['meetings','meeting_people','meeting_connections','meeting_steps','meeting_shared_items','meeting_messages'],
-  migrations: ['0001_meetings.sql','0002_comparison.sql','0003_preparation.sql','0004_preparation_order.sql','0005_preparation_attempt.sql'],
+  migrations: ['0001_meetings.sql','0002_comparison.sql','0003_preparation.sql','0004_preparation_order.sql','0005_preparation_attempt.sql','0006_people_without_core_cascade.sql'],
   migrationDirectory: new URL('./migrations/',import.meta.url),
   setup: ({ db, guard }) => { guards.set(db,guard); return {}; },
   tools: [{stage:'extras',register:({reg,deps})=>{

@@ -52,13 +52,16 @@ describe('console: users without setup links', () => {
 
   it('links the reset confirmation to what that person decided, in a new tab so the confirmation stays', () => {
     expect(users).toContain('<p class="hint">Also check their PCs and invites, and <a href="${esc(routeOf(\'log\', audBy(id, u.role !== \'admin\')))}" target="_blank" rel="noopener" title="Opens Audit in a new tab">review what they decided</a>.</p>');
-    // The address, and the arguments the view reads back from it.
-    expect(js).toContain("const audBy = (by, dec) => (by ? `audit||${by}${dec ? '|decider' : ''}` : 'audit');");
+    // The address, and the arguments core's view reads back from it: the kind and its filter come from people.labels.
+    expect(users).toContain("const audBy = (by, dec) => (by ? `audit||${by}${dec ? '|decider' : ''}` : 'audit');");
+    expect(js).toContain("const audBy = (by, kind) => (by ? `audit||${by}${kind ? '|' + kind : ''}` : 'audit');");
+    expect(users).toContain("acts: Object.freeze({ kind: 'decider', query: 'decider=1', label: 'Decider acts' }),");
     expect(js).toContain('return auditEvents(pre, r, k);');
     const a = fn('auditEvents');
     expect(a).toContain("const by = projectPeople() && RID.test(who || '') ? who : '';");
-    expect(a).toContain("`&actor=${encodeURIComponent(F.by)}${F.dec ? '&decider=1' : ''}`");
-    expect(a).toContain("auChip('dec', 'Decider acts', 'kind')");
+    expect(a).toContain("dec: by && acts && kind === acts.kind ? '1' : ''");
+    expect(a).toContain("`&actor=${encodeURIComponent(F.by)}${F.dec ? '&' + acts.query : ''}`");
+    expect(a).toContain("auChip('dec', acts.label, 'kind')");
   });
 
   it('lets every signed-in user change their password on Account', () => {

@@ -7,8 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -160,7 +159,7 @@ describe('pins survive export, restore and archive', () => {
 describe('the switch preview and what a switch stops', () => {
   it('the preview lists what stops, and the save does exactly that in one transaction: requests withdrawn with a note, agents out, tasks to the coordinator', async () => {
     const mine = agent('tom-agent');
-    app.db.prepare('UPDATE agents SET owner_user_id=? WHERE id=?').run(tomId, mine);
+    app.users.setAgentOwner(mine, tomId);
     app.teams.addMember(teamTwo, { agent_id: mine, role: 'worker' }, sys);
     const now = Date.now();
     app.db.prepare("INSERT INTO tasks(id,team_id,title,status,claimable,created_at,updated_at,assignee_agent_id) VALUES ('task_t1',?,'Tom agent work','in_progress',0,?,?,?)").run(teamTwo, now, now, mine);

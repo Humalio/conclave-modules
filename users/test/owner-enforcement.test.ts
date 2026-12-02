@@ -10,8 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 const CANARY = 'CANARY-owner-9f3c1e';
@@ -164,7 +163,7 @@ describe('owner enforcement', () => {
     expect(cr.isError, text(cr)).toBeFalsy();
     const task = app.teams.tasks(team).find((t) => t.title === 'Write the plan')!;
     // The hub records the originating owner and labels the task with her.
-    expect((task as { origin_owner_id?: string | null }).origin_owner_id).toBe(carol.id);
+    expect(app.users.taskOrigin(task.id)).toBe(carol.id);
     expect(app.teams.originLabel(task)).toBe('Carol');
     { const s = await C('task_assign', { task_id: task.id, agent_id: worker.id, reviewer: reviewerId }); expect(s.isError, text(s)).toBeFalsy(); }
     const listed = await W('task_list', { assignee: 'me' });
@@ -196,7 +195,7 @@ describe('owner enforcement', () => {
     const eff = await api('GET', `/keys/${coord.cred}/effective`);
     expect(eff.body.owner_ceilings).toEqual([expect.objectContaining({ owner_id: carol.id, basis: 'owner' })]);
     const loose = agent('No owner');
-    app.db.prepare('UPDATE agents SET owner_user_id=NULL WHERE id=?').run(loose.id);
+    app.users.setAgentOwner(loose.id, null);
     const L = await loginWith(loose.secret);
     expect((await L('file_read', { path: '/vault/Projects/ENF/Shared/plan.md' })).isError).toBe(true);
   });

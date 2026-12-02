@@ -10,8 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '', admin = { cookie: '', csrf: '' }, appKey = '', project = '', team = '', other = '';
@@ -106,12 +105,12 @@ describe('owner gaps', () => {
     const r = await CC('task_create', { team_id: team, title: 'Draft', description: 'Carol wrote this', operator_request: { source: 'test', start_now: true } });
     expect(r.isError, JSON.stringify(r)).toBeFalsy();
     const t0 = app.teams.tasks(team).find((k) => k.title === 'Draft')!;
-    expect(t0.origin_owner_id).toBe(carol);
+    expect(app.users.taskOrigin(t0.id)).toBe(carol);
     // Dave's agent rewrites the text: the origin moves to Dave.
     const e = await CD('task_update', { task_id: t0.id, version: t0.version, description: 'Dave rewrote this' });
     expect(e.isError, JSON.stringify(e)).toBeFalsy();
     const t1 = app.teams.task(t0.id)!;
-    expect(t1.origin_owner_id).toBe(dave);
+    expect(app.users.taskOrigin(t1.id)).toBe(dave);
     expect(app.teams.originLabel(t1)).toBe('Dave');
     const hist = (app.db.prepare("SELECT note FROM task_events WHERE task_id=? AND tool='task_update'").all(t0.id) as { note: string }[]).map((x) => x.note);
     expect(hist).toContain('origin owner Dave, was Carol');
@@ -123,7 +122,7 @@ describe('owner gaps', () => {
     const t2 = app.teams.task(t0.id)!;
     const back = await CC('task_update', { task_id: t0.id, version: t2.version, description: 'Dave again' });
     expect(back.isError, JSON.stringify(back)).toBeFalsy();
-    expect(app.teams.task(t0.id)!.origin_owner_id).toBe(dave);
+    expect(app.users.taskOrigin(t0.id)).toBe(dave);
     expect((app.db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='task.origin_owner' AND target_id=?").get(t0.id) as { n: number }).n).toBe(2);
   });
 
@@ -146,12 +145,12 @@ describe('owner gaps', () => {
   it('an expired owner whose expiry is lifted, or moved later, has their agents told they work within the grant again', async () => {
     const back = (id: string) => permNotices(id).filter((b) => b.includes('is active again'));
     // Erin's account is expired now (her date is in the past).
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id=?').run(Date.now() - 1000, erin);
+    app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() - 1000, erin);
     expect((await api('PATCH', `/users/${erin}`, { expires_at: null })).status).toBe(200);
     expect(back(workE.id)).toHaveLength(1);
     expect(back(workE.id)[0]).toContain("you work within Erin's grant again");
     // Moved later from an expired date: told again. Moved from one future date to another: no change, nobody told.
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id=?').run(Date.now() - 1000, erin);
+    app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() - 1000, erin);
     expect((await api('PATCH', `/users/${erin}`, { expires_at: Date.now() + 86_400_000 })).status).toBe(200);
     expect(back(workE.id)).toHaveLength(2);
     expect((await api('PATCH', `/users/${erin}`, { expires_at: Date.now() + 2 * 86_400_000 })).status).toBe(200);
@@ -162,7 +161,7 @@ describe('owner gaps', () => {
   it('a notice about a task with no team is delivered as with enforcement off', () => {
     expect(app.keys.ownerEnforcement()).toBe(true);
     const loose = agent('No owner');
-    app.db.prepare('UPDATE agents SET owner_user_id=NULL WHERE id=?').run(loose.id);
+    app.users.setAgentOwner(loose.id, null);
     const now = Date.now();
     // A task needs a team or a room: a room task (the older kind) is the one without a team.
     const room = (app.db.prepare('SELECT id FROM rooms LIMIT 1').get() as { id: string }).id;
@@ -183,7 +182,7 @@ describe('owner gaps', () => {
     for (const a of [workD, coordD]) expect(enabled(a.id)[0]).toContain("you work within Dave's grant again");
     // A disabled account that has also expired stays unusable when enabled: nobody is told until its expiry is lifted.
     expect((await api('POST', `/users/${dave}/disable`)).status).toBe(200);
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id=?').run(Date.now() - 1000, dave);
+    app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() - 1000, dave);
     expect((await api('POST', `/users/${dave}/enable`)).status).toBe(200);
     expect(enabled(workD.id)).toHaveLength(1);
     expect((await api('PATCH', `/users/${dave}`, { expires_at: null })).status).toBe(200);

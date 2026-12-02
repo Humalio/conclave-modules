@@ -6,7 +6,7 @@ Console users ([multi-user](users.md)) are `admin` or `member`. Every `/api` rou
 
 ## Agent owners
 
-Every agent records the console user who owns it (`agents.owner_user_id`); an agent without one is **unowned**. The owner is a verified person: an active console user that the admin names. The hub never infers an owner from an agent's name, host, PC, grant, file or login. Only the admin assigns or changes an owner, and every assignment is audited (`agent.owner`, with the old and new owner).
+Every agent records the console user who owns it (this module's `user_agent_owners`); an agent without one is **unowned**. The owner is a verified person: an active console user that the admin names. The hub never infers an owner from an agent's name, host, PC, grant, file or login. Only the admin assigns or changes an owner, and every assignment is audited (`agent.owner`, with the old and new owner).
 
 The owner is kept on every path that issues a key:
 
@@ -91,7 +91,7 @@ Operations with no mapping are refused, and the refusal names the owner's grant 
 - deleting, renaming and restoring vault files;
 - any operation added later until it is mapped.
 
-**Handed-over work.** Task text, review comments and Blueprint text written by another owner's agent are labelled with that owner: `task_list` shows "(from Carol's agent)" and `bp_read` shows "· from Carol's agent". A task records the owner of the agent that created it (`tasks.origin_owner_id`, audited as `task.origin_owner`). While an agent has such a task assigned to it (`assigned`, `in_progress` or `changes_requested`), or reviews it (`in_review`), each other owner involved adds a ceiling. The ceiling applies from the moment the task is assigned, so the agent cannot act on the task text before it calls `task_start`. The owners involved are:
+**Handed-over work.** Task text, review comments and Blueprint text written by another owner's agent are labelled with that owner: `task_list` shows "(from Carol's agent)" and `bp_read` shows "· from Carol's agent". A task records the owner of the agent that created it (`user_task_origins`, audited as `task.origin_owner`). While an agent has such a task assigned to it (`assigned`, `in_progress` or `changes_requested`), or reviews it (`in_review`), each other owner involved adds a ceiling. The ceiling applies from the moment the task is assigned, so the agent cannot act on the task text before it calls `task_start`. The owners involved are:
 
 - the task's originating owner;
 - for the assignee after a review, the reviewer's owner;

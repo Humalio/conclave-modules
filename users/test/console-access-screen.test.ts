@@ -307,7 +307,7 @@ describe('a workspace that already holds work (multi-user §1.2b)', () => {
   const orion = { project_id: 'p1', team_id: 't1', team_name: 'Orion', papers: 8, items: 40, others: 0 };
   it('says what the team holds, that the person could edit all of it, and offers New team and the tick', () => {
     const h = ui.usWsWarnH(g, { tk: [orion] }, 'Dana', new Set(), 0);
-    expect(plain(h)).toBe("Orion already holds 8 papers and 40 items by other people. Making it Dana's workspace lets Dana edit all of them. Make a new team for Dana instead. New team for Dana Yes, Dana takes over this team's work");
+    expect(plain(h)).toBe("Orion already holds 8 papers and 40 items by other people. Making it Dana's workspace lets Dana edit all of them. Make a new team for Dana instead. Create a separate team Yes, Dana takes over this team's work");
     expect(h).toContain('data-g-newteam="0"');
     expect(h).toMatch(/<input type="checkbox" data-ws-tk="t1">/);
     expect(ui.usWsWarnH(g, { tk: [orion] }, 'Dana', new Set(['t1']))).toContain('data-ws-tk="t1" checked');

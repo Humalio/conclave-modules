@@ -6,15 +6,12 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { ROUTE_SCOPES, CONDITIONAL_ROUTES, scopeOf } from '../src/admin/scopes.js';
-import { ALL_SCOPES } from './builtins.js';
-import { totp } from '../src/util/crypto.js';
+import {
+  buildApp, type App, type Config, ROUTE_SCOPES, CONDITIONAL_ROUTES, scopeOf, ALL_SCOPES, totp, registerDecisionsApi,
+  registerBlueprintApi, testConfig,
+} from './moduleTestApi.js';
 import Fastify from 'fastify';
-import { registerDecisionsApi } from '../src/admin/decisionsApi.js';
-import { registerBlueprintApi } from '../src/admin/blueprintApi.js';
-import { testConfig } from './hub.js';
+const ROLE = "(CASE WHEN actor_kind<>'admin' THEN NULL WHEN EXISTS (SELECT 1 FROM user_member_events WHERE event_id=audit_events.id) THEN 'member' ELSE 'admin' END) AS actor_role";
 
 let app: App, base = '';
 type Who = { cookie: string; csrf: string };
@@ -112,9 +109,9 @@ describe('members', () => {
     const u = await user();
     const m = (await login(u.username, PW)).who!;
     await call(m, 'POST', '/totp/enroll', {});
-    const row = app.db.prepare("SELECT actor_kind, actor_role FROM audit_events WHERE action='user.password_changed' AND target_id=?").get(u.id) as { actor_kind: string; actor_role: string };
+    const row = app.db.prepare(`SELECT actor_kind, ${ROLE} FROM audit_events WHERE action='user.password_changed' AND target_id=?`).get(u.id) as { actor_kind: string; actor_role: string };
     expect(row).toEqual({ actor_kind: 'admin', actor_role: 'member' });
-    const a = app.db.prepare("SELECT actor_role FROM audit_events WHERE action='user.create' AND target_id=?").get(u.id) as { actor_role: string };
+    const a = app.db.prepare(`SELECT ${ROLE} FROM audit_events WHERE action='user.create' AND target_id=?`).get(u.id) as { actor_role: string };
     expect(a.actor_role).toBe('admin');
   });
 });
@@ -154,7 +151,7 @@ describe('2FA required and expiry', () => {
     const m = (await login(u.username, PW)).who!;
     const team = app.db.prepare('SELECT id FROM teams LIMIT 1').get() as { id: string } | undefined;
     if (team) app.db.prepare('INSERT INTO team_deciders(team_id,user_id,added_at) VALUES (?,?,?)').run(team.id, u.id, Date.now());
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id=?').run(Date.now() - 1000, u.id);
+    app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() - 1000, u.id);
     const r = await call(m, 'GET', '/me');
     expect([r.status, r.body.error]).toEqual([401, 'expired']);
     expect((await call(m, 'GET', '/me')).body.error).toBe('unauthenticated');
@@ -165,7 +162,7 @@ describe('2FA required and expiry', () => {
   });
   it('the maintenance sweep expires users nobody is using', async () => {
     const u = await user({ expires_at: Date.now() + 3600_000 });
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id=?').run(Date.now() - 1, u.id);
+    app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() - 1, u.id);
     expect(app.users.sweepExpired()).toBe(1);
     expect(app.users.sweepExpired()).toBe(0);
   });
@@ -266,7 +263,7 @@ describe('generated passwords (§1.4)', () => {
     expect((await call(s2, 'GET', '/me')).status).toBe(401);
     expect((await login(c.body.user.username, old)).status).toBe(401);
     expect((await login(c.body.user.username, r.body.password)).status).toBe(200);
-    expect(app.db.prepare("SELECT actor_role FROM audit_events WHERE action='user.password_reset' AND target_id=?").get(c.body.user.id)).toEqual({ actor_role: 'admin' });
+    expect(app.db.prepare(`SELECT ${ROLE} FROM audit_events WHERE action='user.password_reset' AND target_id=?`).get(c.body.user.id)).toEqual({ actor_role: 'admin' });
     expect(JSON.stringify(app.db.prepare('SELECT * FROM audit_events').all())).not.toContain(r.body.password);
     // A disabled user gets no new password; an unknown one is 404.
     await call(admin, 'POST', `/users/${c.body.user.id}/disable`, {});
@@ -298,7 +295,7 @@ describe('own password (POST /api/me/password)', () => {
     expect((await call(other, 'GET', '/me')).status).toBe(401);
     expect((await login(u.username, u.pw)).status).toBe(401);
     expect((await login(u.username, PW)).status).toBe(200);
-    expect(app.db.prepare("SELECT actor_id, actor_role FROM audit_events WHERE action='user.password_changed' AND target_id=?").get(u.id)).toEqual({ actor_id: u.id, actor_role: 'member' });
+    expect(app.db.prepare(`SELECT actor_id, ${ROLE} FROM audit_events WHERE action='user.password_changed' AND target_id=?`).get(u.id)).toEqual({ actor_id: u.id, actor_role: 'member' });
   });
   it('refuses a wrong current password, a short one and one that holds the username', async () => {
     const c = await call(admin, 'POST', '/users', { username: `Rules${++n}` });

@@ -6,17 +6,14 @@
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { Db } from '../db/db.js';
-import { tx } from '../db/db.js';
-import type { Audit, Actor } from '../audit/audit.js';
-import { KeyError } from '../keys/keys.js';
-import type { Teams } from '../teams/teams.js';
+import {
+  type Db, tx, type Audit, type Actor, KeyError, type Teams, type GrantView, type Collab, type Blueprint, type ProjectRow,
+  type Onboarding, randomToken,
+} from '../modules/api.js';
 import type { Users } from './accounts.js';
-import type { GrantView, Collab } from '../admin/operatorAccounts.js';
 import { agentTeams } from './switchEffects.js';
-import type { Blueprint, ProjectRow } from '../blueprint/blueprint.js';
-import type { Onboarding } from '../onboarding/onboarding.js';
-import { randomToken } from '../util/crypto.js';
+import { ACCOUNTS } from './peopleSql.js';
+import { invitesOf } from './inviteLinks.js';
 
 const DAY = 24 * 3600_000;
 /** An external partner's account ends after this long unless the operator sets another date. */
@@ -67,16 +64,6 @@ export interface CreateInvite {
 
 export interface ProjectInviteDeps { db: Db; audit: Audit; users: Users; teams: Teams; blueprint: Blueprint; onboarding: Onboarding; hubUrl: string }
 
-/**
- * May this PC redeem the invite (module request `accept_enrollment`)? The PC the invite's own code paired, or one the same
- * person already paired with this hub through an invite of theirs. A PC added with the operator's code is nobody's.
- */
-export function pcMayRedeem(db: Db, machineId: string, invite: { id: string; machine_id: string | null; owner_user_id: string }): boolean {
-  if (invite.machine_id === machineId) return true;
-  return !!db.prepare(`SELECT 1 x FROM onboarding_invites i WHERE i.machine_id=? AND i.owner_user_id=? AND i.id<>?
-    AND EXISTS (SELECT 1 FROM enrolment_codes c WHERE c.machine_id=i.machine_id AND c.status='confirmed')`).get(machineId, invite.owner_user_id, invite.id);
-}
-
 export class ProjectInvites {
   constructor(private d: ProjectInviteDeps) {}
 
@@ -86,7 +73,7 @@ export class ProjectInvites {
     return p;
   }
   private person(id: string): Person | undefined {
-    return this.d.db.prepare('SELECT id, username, display_name, role, status, external, expires_at, last_login_at FROM admin_users WHERE id=?').get(id) as unknown as Person | undefined;
+    return this.d.db.prepare(`SELECT id, username, display_name, role, status, external, expires_at, last_login_at FROM ${ACCOUNTS} admin_users WHERE id=?`).get(id) as unknown as Person | undefined;
   }
   private projectName(id: string): string { return this.d.blueprint.project(id)?.name ?? id; }
   private liveTeams(projectId: string): { id: string; name: string; status: string }[] {
@@ -124,7 +111,7 @@ export class ProjectInvites {
   /** What the Invite someone sheet offers (GET /api/projects/:id/invite-options). */
   options(projectId: string) {
     const p = this.project(projectId), now = Date.now();
-    const people = (this.d.db.prepare("SELECT id FROM admin_users WHERE role='member' AND status='active' AND (expires_at IS NULL OR expires_at>?) ORDER BY lower(COALESCE(display_name, username))").all(now) as { id: string }[])
+    const people = (this.d.db.prepare(`SELECT id FROM ${ACCOUNTS} admin_users WHERE role='member' AND status='active' AND (expires_at IS NULL OR expires_at>?) ORDER BY lower(COALESCE(display_name, username))`).all(now) as { id: string }[])
       .map(({ id }) => {
         const u = this.person(id)!, grants = this.d.users.grants(id), g = grants.find((x) => x.project_id === p.id);
         return { id, name: u.display_name || u.username, username: u.username, external: !!u.external,
@@ -216,7 +203,7 @@ export class ProjectInvites {
       if (agent) {
         const elsewhere = this.independentIn(this.d.users.grants(userId));
         if (elsewhere.length && !elsewhere.some((x) => x.teams.includes(teamId!))) throw err('invalid_state', `${name}'s agents can't join this team while ${name} is Independent in ${elsewhere.map((x) => x.name).join(' and ')}: they work only in those workspaces.`);
-        inviteId = this.d.onboarding.createInvite({ team_id: teamId!, team_role: teamRole!, role: a.role || null, owner_id: userId, days }, actor).id;
+        inviteId = invitesOf(this.d.onboarding).create({ team_id: teamId!, team_role: teamRole!, role: a.role || null, owner_id: userId, days }, actor).id;
       }
       const rec: InviteRecord = { id: `pin_${randomToken(10)}`, project_id: p.id, user_id: userId, how, invite_id: inviteId,
         created: { user: !!a.person, grant: !kept, team: madeTeam }, created_by: actor.id, created_at: now, expires_at: now + days * DAY, withdrawn_at: null };
@@ -295,7 +282,7 @@ export class ProjectInvites {
 
   peopleWithAccess(projectId: string) {
     return this.d.db.prepare(`SELECT u.id, COALESCE(NULLIF(u.display_name,''),u.username) AS name, g.collab
-      FROM user_project_grants g JOIN admin_users u ON u.id=g.user_id
+      FROM user_project_grants g JOIN ${ACCOUNTS} u ON u.id=g.user_id
       WHERE g.project_id=? AND u.status='active' AND u.expired_at IS NULL AND (u.expires_at IS NULL OR u.expires_at>?)
       ORDER BY name COLLATE NOCASE,u.id`).all(projectId,Date.now());
   }
@@ -328,7 +315,7 @@ export class ProjectInvites {
     tx(this.d.db, () => {
       if (r.invite_id) {
         const i = this.d.db.prepare('SELECT status, expires_at, request_id FROM onboarding_invites WHERE id=?').get(r.invite_id) as { status: string; expires_at: number; request_id: string | null } | undefined;
-        if (i?.status === 'open' && i.expires_at > Date.now()) this.d.onboarding.revokeInvite(r.invite_id, actor);
+        if (i?.status === 'open' && i.expires_at > Date.now()) invitesOf(this.d.onboarding).revoke(r.invite_id, actor);
         else if (i?.status === 'redeemed' && i.request_id && this.d.db.prepare("SELECT 1 x FROM onboarding_requests WHERE id=? AND state='approved'").get(i.request_id)) this.d.onboarding.cancel(i.request_id, 'The project invite was withdrawn.', actor);
       }
       if (chosen.includes('grant')) this.d.users.removeGrant(r.user_id, r.project_id, actor);

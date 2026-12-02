@@ -12,8 +12,8 @@ import { inviteUsername, inviteNoWorkspace, inviteForm, inviteBody, inviteWelcom
 const read = (f: string) => readFileSync(join(process.cwd(), 'public', f), 'utf8');
 const APP = read('app.js');
 const USERS = readFileSync(join(process.cwd(), 'src', 'users', 'console.js'), 'utf8');
-/** One of app.js's one-line helpers, as the console hands it to invite.js. */
-const line = (name: string) => { const m = APP.match(new RegExp(`^const ${name} = .*$`, 'm')); if (!m) throw new Error(`no ${name} in app.js`); return m[0]!; };
+/** One of the one-line helpers the invite controls take: a console building block from app.js, or a date field helper of the Users module. */
+const line = (name: string) => { const m = (APP + '\n' + USERS).match(new RegExp(`^const ${name} = .*$`, 'm')); if (!m) throw new Error(`no ${name} in app.js or the Users console`); return m[0]!; };
 const helpers = new Function(`${['ic', 'esc', 'none', 'codeBox', 'selField', 'kd', 'switchBtn', 'flipSwitch', 'muDay', 'muEnd'].map(line).join('\n')}
   return { ic, esc, none, codeBox, selField, kd, switchBtn, flipSwitch, muDay, muEnd };`)() as Record<string, (...a: any[]) => any>;
 const ui0 = { ...helpers, planDate: (t: number) => `day ${new Date(t).getUTCDate()}` };
@@ -394,18 +394,23 @@ describe('Add → Someone to a project', () => {
 
 describe('where the console opens it', () => {
   it('registers the invite controls through the module installer', () => {
-    expect(USERS).toContain('registerProjectPeople(projectInvites(');
-    expect(APP).toContain('registerProjectPeople: (controls) => { projectPeopleSlot = { id, controls }; }');
+    expect(USERS).toContain("fillSlot('project.people', { ...projectInvites(");
+    expect(USERS).toContain("fillSlot('vault.share', vpAddPerson);");
+    expect(APP).toContain("const projectPeople = () => slot('project.people');");
+    expect(APP).toContain("const vaultShare = () => slot('vault.share');");
     expect(read('index.html')).not.toContain('/invite.js');
   });
 
   it('supplies every helper the invite controls take', () => {
     const takes = USERS.match(/const \{ ([^}]+) \} = ui;/)![1]!.split(', ');
-    const components = APP.match(/const components = \{([^}]+)\}/)?.[1] ?? APP;
-    const special = ['api', 'openTeam', 'redraw'];
+    const block = APP.replace(/\r\n/g, '\n').match(/const consoleComponents = \(\) => Object\.freeze\(\{\n([\s\S]*?)\n\}\);/)![1]!;
+    const components = block.split('\n').filter((l) => !l.trim().startsWith('//')).join(' ').split(',').map((x) => x.split(':')[0]!.trim()).filter(Boolean);
+    // The Users module's own: the installer's api and redraw, its openTeam, and its date field helpers.
+    const own = ['api', 'openTeam', 'redraw', 'muDay', 'muEnd'];
+    expect(USERS).toContain('projectInvites({ ...components, muDay, muEnd, api, openTeam:');
     for (const name of [...takes, 'planDate']) {
-      if (special.includes(name)) expect(USERS).toContain(name);
-      else expect(components, name).toMatch(new RegExp(`(^|[\\s,])${name.replace(/\$/g, '\\$')}(?=[,:\\s]|$)`));
+      if (own.includes(name)) expect(USERS).toContain(name);
+      else expect(components, name).toContain(name);
     }
   });
 

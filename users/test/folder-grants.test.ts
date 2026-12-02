@@ -9,10 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import { OwnerScope } from '../src/policy/ownerScope.js';
-import { ownerAllows } from '../src/policy/engine.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, OwnerScope, ownerAllows, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 const CANARY = 'CANARY-fgrant-7c2a';

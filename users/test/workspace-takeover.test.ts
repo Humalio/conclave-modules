@@ -8,8 +8,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, testConfig, adminLogin } from './moduleTestApi.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -43,7 +42,7 @@ beforeAll(async () => {
   expect(u.status, u.text).toBe(200);
   danaId = u.json.user.id;
   danaAgent = agent('Dana agent');
-  app.db.prepare('UPDATE agents SET owner_user_id=? WHERE id=?').run(danaId, danaAgent);
+  app.users.setAgentOwner(danaAgent, danaId);
   orion = mkTeam('Orion', agent('Operator coord'));
   fresh = mkTeam('Dana', danaAgent);
   const ops = await call(admin, 'POST', `/api/projects/${project}/ops`, { version: app.blueprint.project(project)!.version, ops: [

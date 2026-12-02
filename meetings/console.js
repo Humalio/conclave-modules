@@ -97,11 +97,12 @@ export default function install(mount) {
     for(const meeting of meetings) (meeting.status==='held' || meeting.meeting_at<now ? past : upcoming).push(meeting);
     upcoming.sort((a,b)=>a.meeting_at-b.meeting_at);
     past.sort((a,b)=>b.meeting_at-a.meeting_at);
-    const list=(items,label)=>`<section class="pcard">${overline(label)}${items.length?items.map(m=>row({
+    // A section with no meetings is left out; with none at all, one empty line stands for the page (New meeting stays in the header).
+    const list=(items,label)=>items.length?`<section class="pcard">${overline(label)}${items.map(m=>row({
       title:dt(m.meeting_at),meta:m.people.join(', '),href:address(project,m.id),chev:true
-    })).join(''):none('clock','No '+label.toLowerCase()+' meetings')}${more?.[label.toLowerCase()]?`<p class="meta">Showing the ${label==='Upcoming'?'next':'most recent'} 100 meetings.</p>`:''}</section>`;
+    })).join('')}${more?.[label.toLowerCase()]?`<p class="meta">Showing the ${label==='Upcoming'?'next':'most recent'} 100 meetings.</p>`:''}</section>`:'';
     return {t:'Meeting schedule',a:mount.me().role==='admin'?'<button class="btn sm pri" id="meetingNew">New meeting</button>':'',
-      b:list(upcoming,'Upcoming')+list(past,'Past')+(past.length&&mount.me().role==='admin'?'<button type="button" class="btn sm" id="meetingManagePast">Manage past meetings</button>':''),
+      b:(upcoming.length||past.length?list(upcoming,'Upcoming')+list(past,'Past'):none('clock','No meetings yet'))+(past.length&&mount.me().role==='admin'?'<button type="button" class="btn sm" id="meetingManagePast">Manage past meetings</button>':''),
       after(){
         const add=$('#meetingNew'),manage=$('#meetingManagePast');
         if(add)add.onclick=e=>run(()=>start(project,e.currentTarget));

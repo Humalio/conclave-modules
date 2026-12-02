@@ -1,27 +1,26 @@
 /**
  * Console users (docs/multi-user.md §1): admins and members, project grants, generated passwords, expiry and the 2FA
- * requirement. Decider routing (routing.ts) and members' scoped reads (memberScope.ts) build on these tables.
+ * requirement. Team deciders (approvals.ts), collaborator invites (inviteLinks.ts) and members' scoped reads (memberScope.ts)
+ * build on these tables.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { Db } from '../db/db.js';
-import { tx } from '../db/db.js';
-import type { Audit, Actor } from '../audit/audit.js';
-import { KeyError } from '../keys/keys.js';
-import { reservedPrefixes } from '../policy/engine.js';
+import {
+  type Db, tx, type Audit, type Actor, KeyError, reservedPrefixes, NEVER, type OwnerScope, hashPassword, newId, type ScopeOverride,
+  type ProjectGrantRecord, type FolderGrantRecord, type ProjectPerson, COMPONENTS, contributeOf, normFolder,
+  type Collab, type ApprovalsKit, type Component, type DelegationInput, type FolderGrantInput, type FolderGrantView, type FolderMode,
+  type GrantInput, type GrantView, type SwitchChoice, type Takeover, type Person, type AccountFacts, type PeopleSql, OperatorPeople,
+  type AgentLinksKit,
+} from '../modules/api.js';
 import { peopleAt, folderMarks } from './vaultPeople.js';
-import { NEVER, type OwnerScope } from '../policy/ownerScope.js';
 import { randomBytes } from 'node:crypto';
-import { hashPassword } from '../util/crypto.js';
-import { newId } from '../util/ids.js';
-import { pcMayRedeem } from './projectInvite.js';
 import { accountAgents } from './accountView.js';
 import { loadAccountScope } from './accountScope.js';
-import { accountInviteRecords } from './inviteRecords.js';
-import type { ScopeOverride } from '../admin/memberScope.js';
-import type { ProjectGrantRecord, FolderGrantRecord, ProjectPerson } from '../admin/operatorAccounts.js';
+import { InviteLinks } from './inviteLinks.js';
+import { MEMBER_READY } from './readyRoutes.js';
+import { ACCOUNTS, USERS_SQL } from './peopleSql.js';
+import { Approvals } from './approvals.js';
 
-import { COMPONENTS, contributeOf, normFolder, OperatorAccounts, type Collab, type CollabRole, type Component, type DelegationInput, type FolderGrantInput, type FolderGrantView, type FolderMode, type GrantInput, type GrantView, type SwitchChoice, type Takeover, type UserRow } from '../admin/operatorAccounts.js';
 /** A component that only makes sense with another one (§1.2). */
 const NEEDS: Partial<Record<Component, Component>> = { graph: 'vault', topology: 'tasks' };
 export const GENERATED_PASSWORD_LENGTH = 20;
@@ -41,10 +40,68 @@ export function generatePassword(username: string): string {
     if (!out.toLowerCase().includes(username.toLowerCase())) return out;
   }
 }
-export class Users extends OperatorAccounts {
+/** A person's role in the teams of a project (stored in user_project_grants.collab_role). */
+export type CollabRole = 'contributor' | 'decider';
+
+export class Users extends OperatorPeople {
+  private made: Approvals | null = null;
+  /** Team deciders (approvals.ts): made once, at the hub's start. */
+  override approvals(kit: ApprovalsKit): Approvals { return this.made ??= new Approvals(this.db, this, kit); }
+  private links: InviteLinks | null = null;
+  /** Collaborator invites (inviteLinks.ts): made once, at the hub's start. */
+  override agentLinks(kit: AgentLinksKit): InviteLinks { return this.links ??= new InviteLinks(this, kit); }
+  /** Recorded with the name it has always had, so the audit log reads the same. */
+  override readonly boardAudit: string = 'blueprint.member_board';
+  override readonly personKind: string = 'collaborator';
+  /** Core routes a member reaches; each handler filters or routes for them (readyRoutes.ts). */
+  override readonly readyRoutes = MEMBER_READY;
+  override readonly sql: PeopleSql = USERS_SQL;
+  override row(id: string): Person | null {
+    return (this.db.prepare(`SELECT * FROM ${ACCOUNTS} admin_users WHERE id=?`).get(id) as unknown as Person | undefined) ?? null;
+  }
+  /** An account with no facts row is an administrator core made (the first operator); an unknown id gets no rights. */
+  override facts(id: string): AccountFacts {
+    const f = this.db.prepare('SELECT role, external, org, expires_at FROM user_accounts WHERE user_id=?').get(id) as AccountFacts | undefined;
+    if (f) return { role: f.role, external: f.external, org: f.org, expires_at: f.expires_at };
+    return this.db.prepare('SELECT 1 x FROM admin_users WHERE id=?').get(id) ? { role: 'admin', external: 0, org: null, expires_at: null } : { role: 'member', external: 0, org: null, expires_at: null };
+  }
+  override agentOwner(agentId: string): string | null { return (this.db.prepare('SELECT user_id FROM user_agent_owners WHERE agent_id=?').get(agentId) as { user_id: string } | undefined)?.user_id ?? null; }
+  override agentsOwnedBy(userId: string): string[] { return (this.db.prepare('SELECT agent_id FROM user_agent_owners WHERE user_id=? ORDER BY agent_id').all(userId) as { agent_id: string }[]).map((r) => r.agent_id); }
+  override unownedAgents(): string[] { return (this.db.prepare('SELECT id FROM agents WHERE id NOT IN (SELECT agent_id FROM user_agent_owners)').all() as { id: string }[]).map((r) => r.id); }
+  override setAgentOwner(agentId: string, userId: string | null): void {
+    if (userId) this.db.prepare('INSERT INTO user_agent_owners(agent_id,user_id) VALUES (?,?) ON CONFLICT(agent_id) DO UPDATE SET user_id=excluded.user_id').run(agentId, userId);
+    else this.db.prepare('DELETE FROM user_agent_owners WHERE agent_id=?').run(agentId);
+  }
+  override checkoutDelegate(checkoutId: string): string | null { return (this.db.prepare('SELECT user_id FROM user_checkout_delegates WHERE checkout_id=?').get(checkoutId) as { user_id: string } | undefined)?.user_id ?? null; }
+  override setCheckoutDelegate(checkoutId: string, userId: string | null): void {
+    if (userId) this.db.prepare('INSERT INTO user_checkout_delegates(checkout_id,user_id) VALUES (?,?) ON CONFLICT(checkout_id) DO UPDATE SET user_id=excluded.user_id').run(checkoutId, userId);
+    else this.db.prepare('DELETE FROM user_checkout_delegates WHERE checkout_id=?').run(checkoutId);
+  }
+  override taskOrigin(taskId: string): string | null { return (this.db.prepare('SELECT user_id FROM user_task_origins WHERE task_id=?').get(taskId) as { user_id: string } | undefined)?.user_id ?? null; }
+  override setTaskOrigin(taskId: string, userId: string | null): void {
+    if (userId) this.db.prepare('INSERT INTO user_task_origins(task_id,user_id) VALUES (?,?) ON CONFLICT(task_id) DO UPDATE SET user_id=excluded.user_id').run(taskId, userId);
+    else this.db.prepare('DELETE FROM user_task_origins WHERE task_id=?').run(taskId);
+  }
+  override boardShared(projectId: string): boolean { return !!this.db.prepare('SELECT 1 x FROM user_shared_boards WHERE project_id=?').get(projectId); }
+  override setBoardShared(projectId: string, on: boolean): void {
+    if (on) this.db.prepare('INSERT OR IGNORE INTO user_shared_boards(project_id) VALUES (?)').run(projectId);
+    else this.db.prepare('DELETE FROM user_shared_boards WHERE project_id=?').run(projectId);
+  }
+  override folderOwners(): { path: string; owner: string }[] { return this.db.prepare('SELECT path, user_id owner FROM user_folder_owners').all() as { path: string; owner: string }[]; }
+  override readerOwner(readerId: string): string | null { return (this.db.prepare('SELECT user_id FROM user_reader_owners WHERE reader_id=?').get(readerId) as { user_id: string } | undefined)?.user_id ?? null; }
+  override setReaderOwner(readerId: string, userId: string | null): void {
+    if (userId) this.db.prepare('INSERT INTO user_reader_owners(reader_id,user_id) VALUES (?,?) ON CONFLICT(reader_id) DO UPDATE SET user_id=excluded.user_id').run(readerId, userId);
+    else this.db.prepare('DELETE FROM user_reader_owners WHERE reader_id=?').run(readerId);
+  }
+  override markMemberEvent(eventId: number): void { this.db.prepare('INSERT OR IGNORE INTO user_member_events(event_id) VALUES (?)').run(eventId); }
+  /** Store an account's facts (role, external, organisation, expiry). */
+  private storeFacts(id: string, f: AccountFacts): void {
+    this.db.prepare('INSERT INTO user_accounts(user_id,role,external,org,expires_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET role=excluded.role, external=excluded.external, org=excluded.org, expires_at=excluded.expires_at')
+      .run(id, f.role, f.external, f.org, f.expires_at);
+  }
   override projectPeople(projectId: string, ids?: readonly string[]): ProjectPerson[] {
     const people = this.db.prepare(`SELECT id,COALESCE(NULLIF(display_name,''),username) name,role,external
-      FROM admin_users WHERE status='active' AND (expires_at IS NULL OR expires_at>?)
+      FROM ${ACCOUNTS} admin_users WHERE status='active' AND (expires_at IS NULL OR expires_at>?)
       ORDER BY name,id`).all(Date.now()) as {id:string;name:string;role:ProjectPerson['role'];external:number}[];
     return people.filter((person) => !ids || ids.includes(person.id)).flatMap(({id,name,role,external}) => {
       if (role === 'admin') return [{id,name,role,components:COMPONENTS}];
@@ -66,14 +123,13 @@ export class Users extends OperatorAccounts {
   storeFolderDelegation(id: string, path: string, delegation: string): void {
     this.db.prepare('UPDATE user_folder_grants SET delegation=? WHERE user_id=? AND path=?').run(delegation, id, path);
   }
-  invites() { return accountInviteRecords(this.db); }
   clearDemoState(): void {
-    const members = "(SELECT id FROM admin_users WHERE role='member')";
+    const members = "(SELECT user_id FROM user_accounts WHERE role='member')";
     this.db.prepare(`DELETE FROM admin_sessions WHERE admin_id IN ${members}`).run();
-    for (const table of ['user_setup_links', 'user_project_grants', 'user_folder_grants', 'team_deciders']) {
+    for (const table of ['user_setup_links', 'user_project_grants', 'user_folder_grants', 'team_deciders', 'user_agent_owners', 'user_checkout_delegates', 'user_folder_owners', 'user_reader_owners', 'user_task_origins']) {
       this.db.prepare(`DELETE FROM ${table} WHERE user_id IN ${members}`).run();
     }
-    this.db.prepare("DELETE FROM admin_users WHERE role='member'").run();
+    this.db.prepare(`DELETE FROM admin_users WHERE id IN ${members}`).run();
   }
   recentBlueprintWrites(id: string, since: number): number {
     return (this.db.prepare('SELECT COUNT(*) n FROM bp_member_writes WHERE user_id=? AND at>?').get(id, since) as { n: number }).n;
@@ -92,13 +148,12 @@ export class Users extends OperatorAccounts {
     return accountAgents(this.db, id, external);
   }
 
-  mayRedeem(machineId: string, invitation: Parameters<typeof pcMayRedeem>[2]): boolean {
-    return pcMayRedeem(this.db, machineId, invitation);
-  }
-
-  auditFilter(account: string | undefined, decisionsOnly: boolean): { where: string[]; args: string[] } {
+  /** One account's rows; with decider=1, only their acts as a decider (the console's "Decider acts" filter). */
+  override auditFilter(account: string | undefined, query: Record<string, unknown>): { where: string[]; args: string[] } | null {
+    const decisionsOnly = query.decider === '1';
+    if (!account && !decisionsOnly) return null;
     const where = account ? ["actor_kind='admin' AND actor_id=?"] : [];
-    if (decisionsOnly) where.push("(json_extract(details,'$.via')='decider' OR (action='blueprint.accept_source' AND actor_role='member'))");
+    if (decisionsOnly) where.push("(json_extract(details,'$.via')='decider' OR (action='blueprint.accept_source' AND id IN (SELECT event_id FROM user_member_events)))");
     return { where, args: account ? [account] : [] };
   }
   /**
@@ -109,9 +164,9 @@ export class Users extends OperatorAccounts {
     return this.reachGuard ? this.reachGuard(this.ownedAgents(userId).map((a) => a.id), fn) : fn();
   }
 
-  private must(id: string): UserRow { const u = this.row(id); if (!u) throw err('not_found', 'user not found'); return u; }
+  private must(id: string): Person { const u = this.row(id); if (!u) throw err('not_found', 'user not found'); return u; }
 
-  view(u: UserRow) {
+  view(u: Person) {
     return {
       id: u.id, username: u.username, display_name: u.display_name, role: u.role, external: !!u.external, org: u.org, status: u.status,
       expires_at: u.expires_at, expired: this.isExpired(u), totp_required: this.totpRequired(u), totp_enrolled: u.totp_secret !== null,
@@ -119,7 +174,7 @@ export class Users extends OperatorAccounts {
       created_by: u.created_by, created_at: u.created_at, last_login_at: u.last_login_at, grants: this.grants(u.id), folder_grants: this.folderGrants(u.id), decider_teams: this.deciderTeams(u.id),
     };
   }
-  list() { return (this.db.prepare('SELECT * FROM admin_users ORDER BY role, lower(COALESCE(display_name, username))').all() as unknown as UserRow[]).map((u) => this.view(u)); }
+  list() { return (this.db.prepare(`SELECT * FROM ${ACCOUNTS} admin_users ORDER BY role, lower(COALESCE(display_name, username))`).all() as unknown as Person[]).map((u) => this.view(u)); }
   get(id: string) { return this.view(this.must(id)); }
 
   grants(userId: string): GrantView[] {
@@ -142,12 +197,12 @@ export class Users extends OperatorAccounts {
   }
   deciderTeams(userId: string): string[] { return (this.db.prepare('SELECT team_id FROM team_deciders WHERE user_id=? ORDER BY team_id').all(userId) as { team_id: string }[]).map((r) => r.team_id); }
   teamDeciders(teamId: string): string[] {
-    return (this.db.prepare("SELECT d.user_id FROM team_deciders d JOIN admin_users u ON u.id=d.user_id WHERE d.team_id=? AND u.role='member' ORDER BY d.added_at, d.user_id").all(teamId) as { user_id: string }[]).map((r) => r.user_id);
+    return (this.db.prepare(`SELECT d.user_id FROM team_deciders d JOIN ${ACCOUNTS} u ON u.id=d.user_id WHERE d.team_id=? AND u.role='member' ORDER BY d.added_at, d.user_id`).all(teamId) as { user_id: string }[]).map((r) => r.user_id);
   }
   activeTeamDeciders(teamId: string): string[] {
-    const rows = this.db.prepare(`SELECT u.* FROM team_deciders d JOIN admin_users u ON u.id=d.user_id JOIN teams t ON t.id=d.team_id
+    const rows = this.db.prepare(`SELECT u.* FROM team_deciders d JOIN ${ACCOUNTS} u ON u.id=d.user_id JOIN teams t ON t.id=d.team_id
       JOIN user_project_grants g ON g.user_id=u.id AND g.project_id=t.project_id
-      WHERE d.team_id=? AND u.role='member' AND u.status='active' AND u.password_set=1 ORDER BY d.added_at, u.id`).all(teamId) as unknown as UserRow[];
+      WHERE d.team_id=? AND u.role='member' AND u.status='active' AND u.password_set=1 ORDER BY d.added_at, u.id`).all(teamId) as unknown as Person[];
     return rows.filter((u) => this.ready(u) && !this.isExpired(u)).map((u) => u.id);
   }
   teamsWithDeciders(): string[] {
@@ -177,9 +232,11 @@ export class Users extends OperatorAccounts {
     if (role === 'admin' && external) throw err('invalid_argument', 'An admin is never external: create an external user as a member.');
     // The hub generates the password and returns it once; only its hash is stored. The admin hands it over.
     const password = generatePassword(username);
-    this.db.prepare(`INSERT INTO admin_users(id,username,password_hash,status,created_at,role,display_name,external,org,expires_at,totp_required,created_by,password_set,password_changed_at)
-      VALUES (?,?,?,'active',?,?,?,?,?,?,?,?,1,?)`).run(id, username, hashPassword(password), now, role, i.display_name?.trim() || null, external, i.org?.trim() || null,
-      i.expires_at ?? null, i.totp_required ? 1 : 0, actor.id, now);
+    tx(this.db, () => {
+      this.db.prepare(`INSERT INTO admin_users(id,username,password_hash,status,created_at,display_name,totp_required,created_by,password_set,password_changed_at)
+        VALUES (?,?,?,'active',?,?,?,?,1,?)`).run(id, username, hashPassword(password), now, i.display_name?.trim() || null, i.totp_required ? 1 : 0, actor.id, now);
+      this.storeFacts(id, { role, external, org: i.org?.trim() || null, expires_at: i.expires_at ?? null });
+    });
     this.audit.event(actor, 'user.create', { kind: 'user', id }, { username, role, external: !!external, org: i.org ?? null, expires_at: i.expires_at ?? null });
     return { user: this.get(id), password };
   }
@@ -205,8 +262,9 @@ export class Users extends OperatorAccounts {
     // The admin acts as the admin, never as a team's decider: promotion takes the user off every decider list.
     const leaves = next.role === 'admin' && u.role !== 'admin' ? this.deciderTeams(id) : [];
     tx(this.db, () => {
-      this.db.prepare('UPDATE admin_users SET display_name=?, role=?, external=?, org=?, expires_at=?, totp_required=?, expired_at=CASE WHEN ? IS NULL OR ? > ? THEN NULL ELSE expired_at END WHERE id=?')
-        .run(next.display_name, next.role, next.external, next.org, next.expires_at, next.totp_required, next.expires_at, next.expires_at, Date.now(), id);
+      this.db.prepare('UPDATE admin_users SET display_name=?, totp_required=?, expired_at=CASE WHEN ? IS NULL OR ? > ? THEN NULL ELSE expired_at END WHERE id=?')
+        .run(next.display_name, next.totp_required, next.expires_at, next.expires_at, Date.now(), id);
+      this.storeFacts(id, { role: next.role, external: next.external, org: next.org, expires_at: next.expires_at });
       // A changed role or a new 2FA requirement takes effect at once: end the user's sessions.
       if (next.role !== u.role || (next.totp_required && !u.totp_required && u.totp_secret === null)) this.endSessions(id);
       if (leaves.length) this.db.prepare('DELETE FROM team_deciders WHERE user_id=?').run(id);
@@ -219,7 +277,7 @@ export class Users extends OperatorAccounts {
     return this.get(id);
   }
   /** The agents this person owns (docs/authorization.md#agent-owners), named when the admin disables them. */
-  ownedAgents(id: string): { id: string; label: string }[] { return this.db.prepare('SELECT id, label FROM agents WHERE owner_user_id=? ORDER BY label').all(id) as { id: string; label: string }[]; }
+  ownedAgents(id: string): { id: string; label: string }[] { return this.db.prepare('SELECT a.id, a.label FROM user_agent_owners o JOIN agents a ON a.id=o.agent_id WHERE o.user_id=? ORDER BY a.label').all(id) as { id: string; label: string }[]; }
   setStatus(id: string, status: 'active' | 'disabled', actor: Actor) { return this.reached(id, () => this.setStatus_(id, status, actor)); }
   private setStatus_(id: string, status: 'active' | 'disabled', actor: Actor) {
     const u = this.must(id);
@@ -246,11 +304,11 @@ export class Users extends OperatorAccounts {
   private keepAnAdmin(id: string, what: string) {
     const u = this.must(id);
     if (u.role === 'admin' && u.status === 'active' && u.password_set && u.expires_at === null) {
-      const n = (this.db.prepare("SELECT COUNT(*) n FROM admin_users WHERE role='admin' AND status='active' AND password_set=1 AND expires_at IS NULL AND id<>?").get(id) as { n: number }).n;
+      const n = (this.db.prepare(`SELECT COUNT(*) n FROM ${ACCOUNTS} admin_users WHERE role='admin' AND status='active' AND password_set=1 AND expires_at IS NULL AND id<>?`).get(id) as { n: number }).n;
       if (!n) throw err('invalid_state', `Cannot ${what} the last active admin without an expiry: another active admin with no expiry must remain.`);
       return;
     }
-    const n = (this.db.prepare("SELECT COUNT(*) n FROM admin_users WHERE role='admin' AND status='active' AND password_set=1 AND (expires_at IS NULL OR expires_at>?) AND id<>?").get(Date.now(), id) as { n: number }).n;
+    const n = (this.db.prepare(`SELECT COUNT(*) n FROM ${ACCOUNTS} admin_users WHERE role='admin' AND status='active' AND password_set=1 AND (expires_at IS NULL OR expires_at>?) AND id<>?`).get(Date.now(), id) as { n: number }).n;
     if (!n) throw err('invalid_state', `Cannot ${what} the last admin who can sign in.`);
   }
   endSessions(id: string) { this.db.prepare('DELETE FROM admin_sessions WHERE admin_id=?').run(id); }
@@ -259,7 +317,7 @@ export class Users extends OperatorAccounts {
    * Expiry (§1.4): at expires_at the user cannot sign in, live sessions end and the user leaves every decider list
    * (routing falls back to the admin). Audited once as user.expired.
    */
-  enforceExpiry(u: UserRow, now = Date.now()): void {
+  enforceExpiry(u: Person, now = Date.now()): void {
     if (!this.isExpired(u, now) || u.expired_at !== null) { if (this.isExpired(u, now)) this.endSessions(u.id); return; }
     const teams = this.deciderTeams(u.id);
     tx(this.db, () => {
@@ -272,7 +330,7 @@ export class Users extends OperatorAccounts {
   }
   /** Expire every user past expires_at (maintenance tick and tests). */
   sweepExpired(now = Date.now()): number {
-    const due = this.db.prepare('SELECT * FROM admin_users WHERE expires_at IS NOT NULL AND expires_at<=? AND expired_at IS NULL').all(now) as unknown as UserRow[];
+    const due = this.db.prepare(`SELECT * FROM ${ACCOUNTS} admin_users WHERE expires_at IS NOT NULL AND expires_at<=? AND expired_at IS NULL`).all(now) as unknown as Person[];
     for (const u of due) this.enforceExpiry(u, now);
     return due.length;
   }
@@ -342,8 +400,9 @@ export class Users extends OperatorAccounts {
     if (collab !== 'viewer') {
       if (!teams.length) throw err('invalid_argument', collab === 'independent' ? 'An Independent person needs a workspace: name one team of the project.' : 'A Teammate needs at least one team of the project.');
       if (external && !external_ok) throw err('invalid_argument', 'An external user writes only when you tick it for that person explicitly.');
-      role = collab === 'independent' ? 'decider' : (g.collab_role ?? kept?.collab_role ?? 'contributor');
-      if (!['contributor', 'decider'].includes(role)) throw err('invalid_argument', 'collab_role is contributor or decider.');
+      const want = collab === 'independent' ? 'decider' : (g.collab_role ?? kept?.collab_role ?? 'contributor');
+      if (want !== 'contributor' && want !== 'decider') throw err('invalid_argument', 'collab_role is contributor or decider.');
+      role = want;
     }
     const d = saved.delegation ?? kept?.delegation ?? {};
     const hasDelegation = !!(d.teams?.length || d.folders?.length);
@@ -413,11 +472,11 @@ export class Users extends OperatorAccounts {
       // The team's own part (the module or line it owns) counts only by what is inside it, as in Blueprint.setupContent: a new team's empty part is not work.
       const theirs = this.db.prepare(`SELECT kind='paper' AS paper, COUNT(*) AS n FROM bp_items WHERE deleted_at IS NULL
         AND ((team_id=? AND kind NOT IN ('module','line')) OR parent_key IN (SELECT key FROM bp_items p WHERE p.project_id=bp_items.project_id AND p.team_id=? AND p.kind IN ('module','line') AND p.deleted_at IS NULL))
-        AND NOT ((created_by_kind='member' AND created_by_id=?) OR (created_by_kind='agent' AND created_by_id IN (SELECT id FROM agents WHERE owner_user_id=?))) GROUP BY paper`)
+        AND NOT ((created_by_kind='member' AND created_by_id=?) OR (created_by_kind='agent' AND created_by_id IN (SELECT agent_id FROM user_agent_owners WHERE user_id=?))) GROUP BY paper`)
         .all(teamId, teamId, userId, userId) as unknown as { paper: number; n: number }[];
       const papers = theirs.find((x) => x.paper)?.n ?? 0, items = theirs.find((x) => !x.paper)?.n ?? 0;
       const agents = (this.db.prepare(`SELECT COUNT(DISTINCT m.agent_id) AS n FROM team_members m JOIN agents a ON a.id=m.agent_id
-        WHERE m.team_id=? AND m.removed_at IS NULL AND a.status='active' AND (a.owner_user_id IS NULL OR a.owner_user_id<>?)`).get(teamId, userId) as { n: number }).n;
+        WHERE m.team_id=? AND m.removed_at IS NULL AND a.status='active' AND COALESCE((SELECT user_id FROM user_agent_owners WHERE agent_id=a.id), '')<>?`).get(teamId, userId) as { n: number }).n;
       const deciders = (this.db.prepare('SELECT COUNT(*) AS n FROM team_deciders WHERE team_id=? AND user_id<>?').get(teamId, userId) as { n: number }).n;
       if (papers + items + agents + deciders) out.push({ project_id: r.project_id, team_id: teamId, team_name: team.name, papers, items, others: agents + deciders });
     }

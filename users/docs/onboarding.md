@@ -12,6 +12,8 @@ An invite brings a collaborator's agent, on their own PC, into one of your teams
 - **Withdraw** in the same sheet ends an open invite: its code stops working, and the app key of the PC that code paired is revoked, unless that PC has taken another invite on it. A newer invite's prompt run on that PC pairs it again ([The prompt](https://github.com/Humalio/Conclave/blob/main/docs/onboarding.md#the-prompt)).
 - A PC paired with an invite files no requests of its own, and `conclave setup choices` shows it only its invite, never a list of projects or teams.
 
+This module keeps the invites, their routes and their texts ([inviteLinks.ts](../inviteLinks.ts)). Core knows none of them: it asks the module through its agent-links hook ([Modules, "Agent links"](https://github.com/Humalio/Conclave/blob/main/docs/modules.md#agent-links)) when a PC pairs, lists its choices or files a request, and files the join the module asks for.
+
 Audited as `onboarding.invite_created`, `onboarding.invite_code_opened`, `onboarding.invite_redeemed`, `onboarding.invite_refused` and `onboarding.invite_revoked`.
 
 ### Inviting someone to a project

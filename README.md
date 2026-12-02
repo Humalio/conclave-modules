@@ -12,7 +12,7 @@
 ## Choose a module
 
 - **Users** gives collaborators their own sign-in and access to the projects you choose. Invite people and delegate team decisions. [Users guide](users/docs/users.md)
-- **Meeting brief** gives a meeting one place for its evidence, chat and next steps. The coordinator prepares the brief. Participant access uses the Users module. [Meeting brief guide](meetings/docs/meeting-brief.md)
+- **Meeting brief** gives a meeting one place for its evidence, chat and next steps. The coordinator prepares the brief. On a team page it lives under **Meetings**: **New meeting**, **Meeting schedule** and **Meeting notes**. Participant access uses the Users module. [Meeting brief guide](meetings/docs/meeting-brief.md)
 
 ## Install
 
@@ -21,3 +21,5 @@
 3. Start the hub and verify the modules under **Settings → Modules**.
 
 Run `sh test.sh` with the same core checkout. To include other module checkouts, set `CONCLAVE_MODULE_SOURCE_DIRS` to a native path list.
+
+Module code reaches core only through the module API: sources import `../modules/api.js`, tests import `./moduleTestApi.js`. `build.sh` and `test.sh` stop on any other core import; see [The module API](https://github.com/Humalio/Conclave/blob/main/docs/modules.md#the-module-api).

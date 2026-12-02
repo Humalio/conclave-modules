@@ -9,19 +9,12 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { CODE_TTL_MS } from '../src/checkout/render.js';
-import { OwnerScope } from '../src/policy/ownerScope.js';
-import { opRight, type RightCtx } from '../src/blueprint/rights.js';
-import { ownerAllows, withOwners } from '../src/policy/engine.js';
-import type { ItemRow } from '../src/blueprint/blueprint.js';
-import type { Credential } from '../src/keys/keys.js';
-import type { Who } from '../src/teams/teams.js';
+import {
+  buildApp, type App, type Config, OwnerScope, opRight, type RightCtx, ownerAllows, withOwners, type ItemRow, type Credential,
+  type Who, RESTORE_TEMPLATE, scanClean, testConfig, adminLogin,
+} from './moduleTestApi.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { RESTORE_TEMPLATE, scanClean } from './restoreTemplate.js';
-import { testConfig, adminLogin } from './hub.js';
 
 let app: App, base: string, admin = { cookie: '', csrf: '' };
 const sys = { kind: 'system' as const, id: null };

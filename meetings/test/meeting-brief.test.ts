@@ -3,12 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
-import { buildApp, type App } from '../src/app.js';
-import { testConfig, ADMIN_PASSWORD } from './hub.js';
+import { buildApp, type App, testConfig, ADMIN_PASSWORD, migrate, migrateModule } from './moduleTestApi.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Users } from '../src/users/accounts.js';
-import { migrate, migrateModule } from '../src/db/db.js';
 import meetingModule from '../src/meetings/module.js';
 
 const system = { kind: 'system' as const, id: null };
@@ -96,6 +94,44 @@ describe('Meeting brief', () => {
     } finally { db.close(); }
   });
 
+  it('keeps every meeting row when core removes an account', () => {
+    const db = new DatabaseSync(':memory:');
+    const apply = (through: number) => migrateModule(db,meetingModule.id,meetingModule.migrationDirectory!,meetingModule.migrations.slice(0,through));
+    const rows = () => ({
+      people: db.prepare('SELECT * FROM meeting_people').all(),
+      pairs: db.prepare('SELECT id,reviewed_by,comparison FROM meeting_connections').all(),
+      steps: db.prepare('SELECT id,owner_id,reviewed_by FROM meeting_steps').all(),
+      shared: db.prepare('SELECT * FROM meeting_shared_items').all(),
+      chat: db.prepare('SELECT seq,user_id,client_id,body FROM meeting_messages').all(),
+    });
+    try {
+      migrate(db);
+      apply(5);
+      db.exec(`
+        INSERT INTO projects(id,key,name,kind,created_by_kind,created_at,updated_at)
+          VALUES ('project','TEST','Existing project','research','system',1,1);
+        INSERT INTO agents(id,label,created_at) VALUES ('coordinator','Existing coordinator',1);
+        INSERT INTO admin_users(id,username,password_hash,created_at) VALUES ('adm_casey','casey','x',1);
+        INSERT INTO meetings(id,project_id,room_id,meeting_at,lookback_days,coordinator_id,created_at)
+          VALUES ('meeting','project','room',1,30,'coordinator',1);
+        INSERT INTO meeting_people(meeting_id,user_id) VALUES ('meeting','adm_casey');
+        INSERT INTO meeting_connections(id,meeting_id,item_a,item_b,relation,sentence,state,reviewed_by,reviewed_at,comparison)
+          VALUES ('pair','meeting','a','b','overlap','Both use the north rows.','confirmed','adm_casey',2,'{}');
+        INSERT INTO meeting_steps(id,meeting_id,title,owner_id,state,reviewed_by,reviewed_at)
+          VALUES ('step','meeting','Measure again','adm_casey','confirmed','adm_casey',2);
+        INSERT INTO meeting_shared_items(meeting_id,kind,item_id,shared_by) VALUES ('meeting','item','a','adm_casey');
+        INSERT INTO meeting_messages(seq,meeting_id,user_id,client_id,body,created_at) VALUES (7,'meeting','adm_casey','c1','Hello',3);
+      `);
+      const before = rows();
+      apply(meetingModule.migrations.length);
+      expect(rows()).toEqual(before);
+      db.prepare("DELETE FROM admin_users WHERE id='adm_casey'").run();
+      expect(rows()).toEqual(before);
+      expect(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE sql LIKE '%admin_users%' AND name LIKE 'meeting_%' AND name<>'meetings'").get()).toEqual({n:0});
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    } finally { db.close(); }
+  });
+
   it('is off until the operator switches it on', () => {
     expect(untouched.on).toBe(false);
     expect(untouched.route).toEqual({statusCode:404,error:'module_disabled'});
@@ -176,7 +212,7 @@ describe('Meeting brief', () => {
     const insert = app.db.prepare("INSERT INTO bp_items(id,project_id,kind,key,title,team_id,created_by_kind,created_by_id,created_at,updated_by_kind,updated_at) VALUES (?,?, 'paper',?,?,?,'member',?,?,'member',?)");
     insert.run('item_a',project,'P-A','Member evidence',team,other,now,now);
     insert.run('item_b',project,'P-B','Coordinator team evidence',team,owner,now,now);
-    app.db.prepare('UPDATE agents SET owner_user_id=? WHERE id=?').run(owner,coordinator);
+    app.users.setAgentOwner(coordinator,owner);
     app.db.prepare("UPDATE bp_items SET created_by_kind='agent',created_by_id=? WHERE id='item_b'").run(coordinator);
     app.db.prepare('UPDATE projects SET walls=? WHERE id=?').run(JSON.stringify([team]),project);
     app.db.prepare("INSERT INTO meeting_connections(id,meeting_id,item_a,item_b,relation,sentence) VALUES ('connection_fixture',?,'item_a','item_b','overlap','Compare the shared observation.')").run(meeting);
@@ -314,6 +350,13 @@ describe('Meeting brief', () => {
     expect(retry.json()).toEqual({seq:sent.json().seq,duplicate:true});
     const result = await app.fastify.inject({url,headers:admin});
     expect(result.json().messages).toMatchObject([{body:input.text,sender:'Casey'}]);
+    // The name comes through People: the chat answers no account id.
+    expect(Object.keys(result.json().messages[0]).sort()).toEqual(['agent_id','body','created_at','sender','seq']);
+    // A sender whose account was removed: the row stays (no account link) and reads as a former participant.
+    app.db.prepare("INSERT INTO meeting_messages(seq,meeting_id,user_id,client_id,body,created_at) VALUES (?,?,'adm_removed','meeting-fixture-gone','Earlier note',?)")
+      .run(sent.json().seq+1,meeting,Date.now());
+    expect((await app.fastify.inject({url,headers:admin})).json().messages.at(-1)).toMatchObject({body:'Earlier note',sender:'Former participant'});
+    app.db.prepare("DELETE FROM meeting_messages WHERE client_id='meeting-fixture-gone'").run();
     expect(app.db.prepare("SELECT COUNT(*) n FROM agent_notices WHERE kind='meeting_chat' AND agent_id=?").get(coordinator)).toEqual({n:1});
   });
 

@@ -24,8 +24,8 @@ describe('New team for a person, on their access screen', () => {
   };
   it('makes an empty team inside the project and switches it on as their workspace', async () => {
     const r = await run('independent');
-    expect(r.sheet.title).toBe('New team for Dana');
-    expect(r.sheet.fields).toContain('Made in Orion with no agent.');
+    expect(r.sheet.title).toBe('Create a separate team');
+    expect(r.sheet.fields).toContain('This creates a team in Orion immediately. Access for Dana is saved separately. Saving their access starts the team.');
     expect(r.filled).toEqual({ name: "Dana's workspace", goal: 'The work of Dana in Orion.' });
     expect(r.posts).toEqual([['/teams', { name: "Dana's workspace", goal: 'The work of Dana in Orion.', members: [], project_id: 'prj_1' }]]);
     expect(r.out).toBeUndefined();

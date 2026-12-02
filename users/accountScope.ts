@@ -1,5 +1,5 @@
-import type { Db } from '../db/db.js';
-import { MemberScope, type ScopeOverride } from '../admin/memberScope.js';
+import type { Db } from '../modules/api.js';
+import { MemberScope, type ScopeOverride } from './memberScope.js';
 
 /** Load current account grants. A caller can supply unsaved edits to compute their effective scope. */
 export function loadAccountScope(db: Db, userId: string, external: boolean, override: ScopeOverride = {}): MemberScope {

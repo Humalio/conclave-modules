@@ -8,11 +8,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import type { Who } from '../src/teams/teams.js';
+import { buildApp, type App, type Config, type Who, totp } from './moduleTestApi.js';
 import { loadAccountScope } from '../src/users/accountScope.js';
-import { totp } from '../src/util/crypto.js';
 
 const sys = { kind: 'system' as const, id: null };
 let app: App, base = '';
@@ -155,7 +152,7 @@ describe('admins and deciders', () => {
     expect(JSON.parse(audit.details)).toMatchObject({ removed: p.id, reason: 'promoted to admin' });
     // A row left for an admin (as earlier promotions did) is ignored: the admin decides plainly, with no override tag.
     app.db.prepare('INSERT INTO team_deciders(team_id,user_id,added_at) VALUES (?,?,?)').run(two, p.id, Date.now());
-    expect(app.routing.activeDeciders(two)).toEqual([]);
+    expect(app.approvals.activeApprovers(two)).toEqual([]);
     const q = app.decisions.ask(who(coord2), { team_id: two, question: 'Who decides?' }).id;
     await call(admin, 'POST', `/decisions/${q}/answer`, { text: 'the admin' });
     const ans = app.db.prepare("SELECT details FROM audit_events WHERE action='decision.answer' AND target_id=? ORDER BY id DESC LIMIT 1").get(q) as { details: string | null };
@@ -177,11 +174,11 @@ describe('admins and deciders', () => {
   it('an admin whose account expires anyway can be disabled', async () => {
     const b = await mkUser({ role: 'admin' });
     // Every admin has an expiry (a state the rule refuses to create, but one an older hub could hold).
-    app.db.prepare('UPDATE admin_users SET expires_at=? WHERE id IN (?,?)').run(Date.now() + 10 * 86400_000, adminId, b.id);
+    for (const id of [adminId, b.id]) app.db.prepare("INSERT INTO user_accounts(user_id,expires_at) VALUES (?2,?1) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at").run(Date.now() + 10 * 86400_000, id);
     try {
       expect((await call(admin, 'POST', `/users/${b.id}/disable`, {})).status).toBe(200);
     } finally {
-      app.db.prepare('UPDATE admin_users SET expires_at=NULL WHERE id=?').run(adminId);
+      app.db.prepare('UPDATE user_accounts SET expires_at=NULL WHERE user_id=?').run(adminId);
     }
     // The admin with no expiry is still protected.
     const c = await mkUser({ role: 'admin' });

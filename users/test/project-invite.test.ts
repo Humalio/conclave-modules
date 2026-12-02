@@ -10,13 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { buildApp, type App } from '../src/app.js';
-import type { Config } from '../src/config.js';
-import { testConfig, adminLogin } from './hub.js';
+import { buildApp, type App, type Config, testConfig, adminLogin, testCa } from './moduleTestApi.js';
 // @ts-expect-error plain JS test helper
-import { testCa } from './test-ca.mjs';
 // @ts-expect-error plain JS module served to the browser, no type declarations
 import { inviteBody, inviteForm } from '../src/users/console.js';
+import { ACCOUNTS } from '../src/users/peopleSql.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -135,7 +133,7 @@ describe('an Independent invite for a new person with an agent', () => {
     const out = await invited(p.id, { person, agent: true });
     expect(totals()).toEqual({ users: before.users + 1, grants: before.grants + 1, teams: before.teams + 1, invites: before.invites + 1, agents: before.agents });
     const userId = out.invite.user.id as string, teamId = out.invite.agent.team.id as string;
-    expect(row('SELECT username, role, status, external, expires_at, last_login_at FROM admin_users WHERE id=?', userId)).toMatchObject({ username: person.username, role: 'member', status: 'active', external: 0, expires_at: null, last_login_at: null });
+    expect(row(`SELECT username, role, status, external, expires_at, last_login_at FROM ${ACCOUNTS} admin_users WHERE id=?`, userId)).toMatchObject({ username: person.username, role: 'member', status: 'active', external: 0, expires_at: null, last_login_at: null });
     const g = grantRow(userId, p.id);
     expect(g).toMatchObject({ collab: 'independent', collab_role: 'decider', may_export: 0 });
     expect(JSON.parse(g.components)).toEqual(['blueprint', 'tasks', 'messages']);
@@ -183,7 +181,7 @@ describe('an Independent invite for a new person with an agent', () => {
     expect(await shown(p.id, id)).toMatchObject({ state: 'pc_connected', ended: null, can_withdraw: true });
     const agent = await pickUp(pc.body.app_key, r.body.request_id);
     expect(await shown(p.id, id)).toMatchObject({ state: 'agent_ready', ended: null, can_withdraw: false, cleanup: [] });
-    expect(row('SELECT owner_user_id o FROM agents WHERE id=?', agent.agent_id).o).toBe(out.invite.user.id);
+    expect(row('SELECT user_id o FROM user_agent_owners WHERE agent_id=?', agent.agent_id).o).toBe(out.invite.user.id);
     const w = await api('POST', `/projects/${p.id}/invites/${id}/withdraw`, {});
     expect(w.status).toBe(409);
     expect(w.body.message).toMatch(/agent is ready/);
@@ -408,13 +406,13 @@ describe('the presets', () => {
     expect(refused.body.message).toMatch(/external partner/);
     expect(totals()).toEqual(before); // the account made inside the same transaction is gone with it
     const out = await invited(p.id, { person, how: 'teammate', team_id: t.id, agent: true, external_ok: true });
-    const u = row('SELECT external, expires_at, totp_required FROM admin_users WHERE id=?', out.invite.user.id);
+    const u = row(`SELECT external, expires_at, totp_required FROM ${ACCOUNTS} admin_users WHERE id=?`, out.invite.user.id);
     expect(u).toMatchObject({ external: 1, totp_required: 0 });
     expect(Math.abs(u.expires_at - (Date.now() + 90 * DAY))).toBeLessThan(60_000);
     expect(grantRow(out.invite.user.id, p.id)).toMatchObject({ may_export: 0, vault_folders: '[]' });
     const dated = await invited(p.id, { person: newPerson({ external: true, expires_at: Date.now() + 10 * DAY, totp_required: true }), how: 'viewer' });
-    expect(row('SELECT totp_required, expires_at FROM admin_users WHERE id=?', dated.invite.user.id)).toMatchObject({ totp_required: 1 });
-    expect(row('SELECT expires_at FROM admin_users WHERE id=?', dated.invite.user.id).expires_at).toBeLessThan(Date.now() + 11 * DAY);
+    expect(row(`SELECT totp_required, expires_at FROM ${ACCOUNTS} admin_users WHERE id=?`, dated.invite.user.id)).toMatchObject({ totp_required: 1 });
+    expect(row(`SELECT expires_at FROM ${ACCOUNTS} admin_users WHERE id=?`, dated.invite.user.id).expires_at).toBeLessThan(Date.now() + 11 * DAY);
   });
 });
 
