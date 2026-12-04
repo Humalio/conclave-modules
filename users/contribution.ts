@@ -7,6 +7,18 @@ const grants = (table: string): CardState => ({ need: true, queries: (p) => [
 ] });
 
 export const accountContributions: Contributes = {
+  // Every audit action this module records, with its category (core's audit/categories.ts). A change to a person's account
+  // is a security event, as it was under the old name rule.
+  auditEvents: {
+    'user.create': ['accounts', 'security'], 'user.update': ['accounts', 'security'], 'user.disable': ['accounts', 'security'],
+    'user.enable': ['accounts', 'security'], 'user.expired': ['accounts', 'security'], 'user.password_reset': ['accounts', 'security'],
+    'user.grant_set': ['accounts', 'security'], 'user.folder_grant_set': ['accounts', 'security'],
+    'user.switch_stopped': ['accounts', 'security'], 'user.team_text': ['accounts', 'security'],
+    'onboarding.invite_created': 'accounts', 'onboarding.invite_code_opened': 'accounts', 'onboarding.invite_redeemed': 'accounts',
+    'onboarding.invite_refused': 'accounts', 'onboarding.invite_revoked': 'accounts',
+    'onboarding.project_invite_created': 'accounts', 'onboarding.project_invite_withdrawn': 'accounts',
+    'team.deciders_set': 'agents', 'decision.escalated': 'work', 'decision.routed': 'work', 'blueprint.member_board': 'work',
+  },
   assistantThings: [{ kind: 'user', prefix: '/api/users/:id' }],
   assistantCardStates: {
     'PUT /api/users/:id/folder-grants': grants('user_folder_grants'),

@@ -60,8 +60,7 @@ it('adopts the parked values whose rows still exist and counts the rest in the a
   }
 });
 
-// Users migration 0003 adopts the task owners core migration 0238 parked, on a hub that already ran 0002 (as live does).
-it('adopts the parked task owners whose task and person still exist', async () => {
+it.each([false, true])('adopts parked task owners with prior Users migration 0002 applied: %s', async (prior0002) => {
   const root = mkdtempSync(join(tmpdir(), 'task-origins-'));
   const config = testConfig(root);
   mkdirSync(config.vaultDir);
@@ -74,7 +73,11 @@ it('adopts the parked task owners whose task and person still exist', async () =
       INSERT INTO tasks (id, team_id, title, created_at, updated_at) VALUES ('task_prune', 'team_orchard', 'Prune the orchard', 1, 1);`);
     // As a hub that ran core 0238 before this module's 0003: the table not there yet, the owners parked.
     db.exec('DROP TABLE user_task_origins;');
-    db.prepare("DELETE FROM schema_migrations WHERE module='users' AND version=3").run();
+    db.prepare("DELETE FROM schema_migrations WHERE module='users' AND version IN (0,3)").run();
+    if (!prior0002) {
+      db.exec(TABLES.map((table) => `DROP TABLE ${table};`).join(' '));
+      db.prepare("DELETE FROM schema_migrations WHERE module='users' AND version=2").run();
+    }
     const park = db.prepare("INSERT INTO module_parking VALUES ('users', 'tasks', ?, 'origin_owner_id', ?)");
     park.run('task_prune', 'usr_m');
     park.run('task_gone', 'usr_m');

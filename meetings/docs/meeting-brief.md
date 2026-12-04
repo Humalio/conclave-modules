@@ -9,7 +9,7 @@ Enable Meeting brief under **Hub settings → Modules**. When disabled, it hides
 ## Where it lives
 
 - No sidebar icon and no nav item.
-- On a team page, the **Meetings** button holds **New meeting** (operator only), **Meeting schedule** and **Meeting notes**. **New meeting** opens the form under "Starting a meeting"; **Meeting schedule** lists upcoming and past meetings, each in its own section; a section with no meetings is left out, and with none at all the page shows only the line "No meetings yet"; **Meeting notes** opens the vault notes that Blueprint items cite as their source.
+- On a team page, the **Meetings** button holds **New meeting** (operator only), **Meeting schedule** and **Meeting notes**. **New meeting** opens the form under "Starting a meeting"; **Meeting schedule** lists upcoming and past meetings, each in its own section, one list row per meeting: its focus as the title when it has one (otherwise the date and time), then the date and the people, in one outlined list with a divider between rows and a surface on hover; the whole row opens the meeting. A section with no meetings is left out, and with none at all the page shows only the line "No meetings yet"; **Meeting notes** opens the vault notes that Blueprint items cite as their source.
 - The operator can delete a past brief from **Meeting schedule → Manage past meetings** after confirming. This removes the brief and its chat. Project tasks and milestones created during the meeting stay.
 - The project Overview shows one **Meeting schedule** line that opens the list of upcoming and past meetings.
 - The module adds these through `window.conclave` as a project-menu item and an Overview line. It adds no new route in the nav. The board route is `#project/<id>/meeting/<meeting_id>`.
@@ -31,7 +31,7 @@ Choose the participants, date and project coordinator. Add an optional brief des
 
 The preset asks the coordinator to read both sides’ work, explain it in plain language and give the evidence, objections and possible tests. The coordinator publishes the readable brief on the board and can add source comparisons even where the Blueprint has no link. The operator can also add a comparison from two sources visible to the room.
 
-Sending the request again after the retry interval starts a new preparation attempt. The notice identifies the attempt, and the coordinator passes that identifier to `meeting_read` and `meeting_publish_brief`. Only the current attempt can publish. Repeating the same accepted brief is safe. Replacing an accepted brief requires a new request. A pending meeting from before this change can still accept its first brief without an attempt identifier until the operator sends a new request.
+Sending the request again after the retry interval starts a new preparation attempt. The notice identifies the attempt. The coordinator passes that identifier to `meeting_read` to retrieve the saved prompt, then to `meeting_publish_brief` to publish. Preparation needs two invited people who still have Blueprint access. Only the current attempt can publish. Repeating the same accepted brief is safe. Replacing an accepted brief requires a new request. A pending meeting from before this change can still accept its first brief without an attempt identifier until the operator sends a new request.
 
 ## The board (one screen, top to bottom)
 

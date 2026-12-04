@@ -55,7 +55,8 @@ it('keeps existing account rows with the provider removed and recreates its ledg
     app = await buildApp(config);
     expect(snapshot(app)).toEqual(before);
     expect(app.onboarding.retainedLinkPc(pc.id)).toBe(false);
-    expect(app.db.prepare("SELECT version FROM schema_migrations WHERE module='users' ORDER BY version").all()).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
+    expect(app.db.prepare("SELECT version FROM schema_migrations WHERE module='users' ORDER BY version").all())
+      .toEqual([{ version: 0 }, { version: 1 }, { version: 2 }, { version: 3 }]);
   } finally {
     await app?.close();
     rmSync(root, { recursive: true, force: true });

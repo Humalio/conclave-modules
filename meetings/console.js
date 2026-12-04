@@ -57,8 +57,16 @@ export default function install(mount) {
 
   function previous(project, meetings, anchor) {
     const canDelete = mount.me().role === 'admin';
-    const list = meetings.map((m) => `<div class="meeting-past-row">${row({title:localDay(m.meeting_at),meta:m.people.join(', '),attrs:{'data-open-meeting':m.id},chev:true})}${canDelete ? `<button type="button" class="btn sm ic bad" data-delete-meeting="${esc(m.id)}" aria-label="${esc('Delete meeting · '+localDay(m.meeting_at)+' · '+m.people.join(', '))}">${ic('trash')}</button>` : ''}</div>`).join('');
-    openSheet({title:'Past meetings',anchor,scroll:true,html:`<div class="sheet-form">${list || none('note','No past meetings')}</div>`})
+    // One outlined row per meeting, as the schedule's own list: the date, the people under it, then a quiet delete and the
+    // chevron. The whole row opens the meeting; it is a list sheet, so it opens centred (a bottom sheet on a phone).
+    const item = (m) => {
+      const when = localDay(m.meeting_at), who = m.people.join(', ');
+      return `<li class="meeting-past-row" data-open-meeting="${esc(m.id)}">${row({title:when,meta:who,cls:'meeting-row',attrs:{'data-open-meeting':m.id}})}` +
+        (canDelete ? `<button type="button" class="ibtn meeting-del" data-delete-meeting="${esc(m.id)}" aria-label="${esc('Delete meeting · '+when+(who ? ' · '+who : ''))}" title="Delete meeting">${ic('trash')}</button>` : '') +
+        `<span class="meeting-past-chev" aria-hidden="true">${ic('chev','chev')}</span></li>`;
+    };
+    const list = meetings.length ? `<ul class="meeting-rows meeting-past-list" aria-label="Past meetings">${meetings.map(item).join('')}</ul>` : none('note','No past meetings');
+    openSheet({title:'Past meetings',html:list})
       .addEventListener('click',(event)=> {
         const remove = event.target.closest('[data-delete-meeting]');
         if (remove && canDelete) {
@@ -98,9 +106,12 @@ export default function install(mount) {
     upcoming.sort((a,b)=>a.meeting_at-b.meeting_at);
     past.sort((a,b)=>b.meeting_at-a.meeting_at);
     // A section with no meetings is left out; with none at all, one empty line stands for the page (New meeting stays in the header).
-    const list=(items,label)=>items.length?`<section class="pcard">${overline(label)}${items.map(m=>row({
-      title:dt(m.meeting_at),meta:m.people.join(', '),href:address(project,m.id),chev:true
-    })).join('')}${more?.[label.toLowerCase()]?`<p class="meta">Showing the ${label==='Upcoming'?'next':'most recent'} 100 meetings.</p>`:''}</section>`:'';
+    // Each meeting is one list item: its focus as the title when it has one (else the date and time), then the date and the people.
+    const item=m=>`<li>${row({
+      title:m.focus||dt(m.meeting_at),meta:[m.focus?dt(m.meeting_at):'',m.people.join(', ')].filter(Boolean).join(' · '),
+      href:address(project,m.id),chev:true,cls:'meeting-row'
+    })}</li>`;
+    const list=(items,label)=>items.length?`<section class="pcard">${overline(label)}<ul class="meeting-rows" aria-label="${esc(label+' meetings')}">${items.map(item).join('')}</ul>${more?.[label.toLowerCase()]?`<p class="meta">Showing the ${label==='Upcoming'?'next':'most recent'} 100 meetings.</p>`:''}</section>`:'';
     return {t:'Meeting schedule',a:mount.me().role==='admin'?'<button class="btn sm pri" id="meetingNew">New meeting</button>':'',
       b:(upcoming.length||past.length?list(upcoming,'Upcoming')+list(past,'Past'):none('clock','No meetings yet'))+(past.length&&mount.me().role==='admin'?'<button type="button" class="btn sm" id="meetingManagePast">Manage past meetings</button>':''),
       after(){
@@ -437,6 +448,7 @@ export default function install(mount) {
     const operator=mount.me().role==='admin';
     const refresh=()=>mount.redraw();
     const status=(board)=>{
+      if(board.preparation_blocked) return board.preparation_blocked;
       const who=board.coordinator?.label;
       if(!who) return 'The assigned coordinator is unavailable.';
       if(board.preparation==='chat_in_use') return who+' did not start the brief because their chat was in use.';
@@ -463,7 +475,7 @@ export default function install(mount) {
           <p class="meta" data-meeting-prepare-status role="status">${esc(status(result))}</p>
           ${prompt}
           <div class="meeting-actions meeting-edit"><button class="btn sm" type="button" data-meeting-open-brief hidden>Open prepared brief</button>
-          ${operator && result.coordinator?'<button class="btn sm" type="button" data-meeting-request>Send request again</button>':''}</div>
+          ${operator?`<button class="btn sm" type="button" data-meeting-request${result.coordinator && !result.preparation_blocked?'':' hidden'}>Send request again</button>`:''}</div>
         </section>`:prompt?`<details class="meeting-detail meeting-edit"><summary>Prompt used for the brief</summary>${prompt}</details>`:''}
         ${pairs.length || (brief && operator && canCompare)?`<section class="pcard" aria-label="Work comparison">
           <h3 tabindex="-1" data-meeting-review-heading>Evidence comparisons</h3>
@@ -499,16 +511,16 @@ export default function install(mount) {
           if(checkingBrief || !openBrief.hidden) return;
           checkingBrief=true;
           try {
-            const board=await api(endpoint);
+            const board=await api(endpoint+'/prepare');
             if(!root.isConnected) return;
-            statusLine.textContent=board.research_brief?'The brief is ready.':status(board);
-            if(board.research_brief) {
+            statusLine.textContent=board.brief_ready?'The brief is ready.':status(board);
+            if(board.brief_ready) {
               openBrief.hidden=false;
               if(requestBrief) {
                 if(document.activeElement===requestBrief) openBrief.focus();
                 requestBrief.hidden=true;
               }
-            }
+            } else if(requestBrief) requestBrief.hidden=!!board.preparation_blocked || !board.coordinator;
           } finally { checkingBrief=false; }
         };
         if(statusLine) {

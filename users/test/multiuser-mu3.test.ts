@@ -214,7 +214,7 @@ describe('one person\'s audit (what a decider decided)', () => {
     app.audit.event({ kind: 'admin', id: danaId, role: 'member' }, 'blueprint.accept_source', { kind: 'bp_item', id: 'bpi_member' });
     app.audit.event({ kind: 'admin', id: eveId, role: 'admin' }, 'blueprint.accept_source', { kind: 'bp_item', id: 'bpi_admin' });
     expect(await acts(`actor=${eveId}&decider=1`)).not.toContain('blueprint.accept_source');
-    for (let i = 0; i < 210; i++) app.audit.event(sys, 'system.noise', null);
+    for (let i = 0; i < 210; i++) app.audit.event(sys, 'database.compact', null);
     expect((await acts(`actor=${danaId}&decider=1`))).toEqual(['blueprint.accept_source', ...decided.map((e) => e.action)]);
     expect(await acts('limit=200')).not.toContain('decision.answer');
     expect(await rows('actor=nobody')).toEqual([]);

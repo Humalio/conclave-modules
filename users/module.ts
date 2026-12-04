@@ -21,7 +21,7 @@ export default defineModule({
   placements: { sidebar: true },
   console: { nav: [{ id: 'users', label: 'Users' }], screens: ['users', 'user', 'useracc'] },
   instructions: [],
-  migrations: ['0001_users.sql', '0002_account_columns.sql', '0003_task_origins.sql'],
+  migrations: ['0000_preserve_task_origins.sql', '0001_users.sql', '0002_account_columns.sql', '0003_task_origins.sql'],
   legacyMigrations: { first: '0116_folder_grants.sql', last: '0192_member_collab.sql' },
   migrationDirectory: new URL('./migrations/', import.meta.url),
   jobs: [{

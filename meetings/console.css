@@ -51,9 +51,23 @@
   .meeting-programmes,.meeting-comparison-start{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;column-gap:var(--s4)}
 }
 .meeting-agenda section>.meeting-actions:not(:empty){margin-top:var(--s2)}
-.meeting-past-row{display:flex;align-items:center;gap:var(--s2)}
+/* Meeting schedule: the meetings sit in one outlined list, so even a single meeting reads as a list item; a 1 px divider
+   between rows (none after the last), a surface on hover, and the focus ring drawn inside the row so the list does not cut it. */
+.meeting-rows{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}
+.meeting-rows>li+li{border-top:1px solid var(--line)}
+.meeting-rows .lrow.meeting-row{padding-inline:var(--s3);border-top:0}
+.meeting-row:hover,.meeting-row:focus-visible{background:var(--panel-2)}
+.meeting-row:focus-visible{outline-offset:-2px}
+/* Past meetings (the Manage past meetings sheet): the same outlined list, each row its date, people, a quiet delete and the
+   chevron. The whole row is the hover surface and opens the meeting; delete turns red only on hover or focus. */
+.meeting-past-list{margin-top:var(--s1)}
+.meeting-past-row{display:flex;align-items:center;gap:var(--s1);padding-right:var(--s2);cursor:pointer}
+.meeting-past-row:hover,.meeting-past-row:focus-within{background:var(--panel-2)}
 .meeting-past-row>.lrow{flex:1;min-width:0}
-.meeting-past-row>.btn{flex:none}
+.meeting-past-row>.lrow:hover{background:none}
+.meeting-del{color:var(--muted)}
+.meeting-del:hover,.meeting-del:focus-visible{color:var(--bad-t);background:var(--bad-soft)}
+.meeting-past-chev{display:grid;place-items:center;flex:none;color:var(--faint)}
 .meeting-detail,.meeting-message,.meeting-chat-row,.meeting-source,.meeting-trace{overflow-wrap:anywhere}
 .meeting-detail>summary{padding:var(--s3) 0;cursor:pointer}
 .meeting-board [data-relation="overlap"]{--meeting-rail:var(--faint);--meeting-ink:var(--text);--meeting-fill:var(--panel)}
@@ -158,9 +172,11 @@ a.meeting-source-link:hover{text-decoration:underline;color:var(--accent)}
 .meeting-message{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);margin-top:var(--s3)}
 .meeting-message .inp{box-sizing:border-box;min-width:0;width:100%}
 .meeting-present .meeting-edit{display:none}
-@media(pointer:coarse){.meeting-past-row>.btn{width:var(--h-touch);height:var(--h-touch)}}
+@media(pointer:coarse){.meeting-del{width:var(--h-touch);height:var(--h-touch)}}
 .meeting-detail{min-inline-size:0}
 .meeting-detail .lrow{min-inline-size:0;max-inline-size:100%}
 .meeting-detail .lrow-title,.meeting-detail .lrow-meta{white-space:normal;overflow-wrap:anywhere}
 .meeting-people{min-inline-size:0}
 .meeting-people .chk-row>span{min-width:0;overflow-wrap:anywhere}
+/* Meeting schedule: Manage past meetings keeps the stack gap (12 px, design guidelines) below the Past list. */
+#meetingManagePast{margin-top:var(--s3)}

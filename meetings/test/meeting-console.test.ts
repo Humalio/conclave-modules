@@ -96,6 +96,70 @@ describe('Meeting brief console', () => {
     expect(both.b.indexOf('<h3>Upcoming</h3>')).toBeLessThan(both.b.indexOf('<h3>Past</h3>'));
   });
 
+  it('draws each scheduled meeting as one list item that opens the meeting, named by its focus when it has one', async () => {
+    let view!: (arg: string) => Promise<{ b: string }>;
+    install({
+      api: async () => ({ meetings: [
+        { id: 'm1', meeting_at: 1000, status: 'held', focus: 'Which part can we test together?', people: ['One', 'Two'] },
+        { id: 'm2', meeting_at: 500, status: 'held', focus: null, people: ['One', 'Two'] },
+      ] }),
+      me: () => ({ role: 'member' }), addProjectMenuItem() {}, addProjectOverviewLine() {},
+      components: {
+        esc: String, ic: () => '', dt: (at: number) => 'at ' + at, routeOf: (_: string, id: string) => '#' + id, overline: (label: string) => `<h3>${label}</h3>`,
+        row: ({ title, meta, href, cls }: Record<string, string>) => `<a class="lrow ${cls}" href="${href}">${title}|${meta}</a>`, none: () => '',
+      },
+      registerScreen(name: string, render: typeof view) { if (name === 'meeting-list') view = render; },
+    });
+    const html = (await view('project')).b;
+    expect(html).toContain('<ul class="meeting-rows" aria-label="Past meetings"><li><a class="lrow meeting-row"');
+    expect(html).toContain('>Which part can we test together?|at 1000 · One, Two</a></li>');
+    expect(html).toContain('>at 500|One, Two</a></li></ul>');
+    expect(html.match(/<li>/g)).toHaveLength(2);
+    // A divider between rows (none after the last) and a surface on hover and keyboard focus, as list rows in the design guidelines.
+    expect(css).toContain('.meeting-rows{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}');
+    expect(css).toContain('.meeting-rows>li+li{border-top:1px solid var(--line)}');
+    expect(css).toContain('.meeting-row:hover,.meeting-row:focus-visible{background:var(--panel-2)}');
+  });
+
+  it('opens Past meetings as a list sheet: one row per meeting, a quiet delete inside it, the whole row opens it', async () => {
+    let view!: (arg: string) => Promise<{ b: string; after(): void }>;
+    const sheets: Record<string, unknown>[] = [], manage: { onclick?: (e: unknown) => void } = {};
+    install({
+      api: async () => ({ meetings: [
+        { id: 'm1', meeting_at: 1000, status: 'held', focus: null, people: ['One', 'Two'] },
+        { id: 'm2', meeting_at: 500, status: 'held', focus: null, people: [] },
+      ] }),
+      me: () => ({ role: 'admin' }), addProjectMenuItem() {}, addProjectOverviewLine() {},
+      components: {
+        esc: String, ic: (name: string) => '<i>' + name + '</i>', dt: (at: number) => 'at ' + at, routeOf: (_: string, id: string) => '#' + id,
+        overline: (label: string) => `<h3>${label}</h3>`, none: () => '', run: (fn: () => unknown) => fn(),
+        $: (selector: string) => (selector === '#meetingManagePast' ? manage : null),
+        row: ({ title, meta, cls, attrs }: Record<string, any>) => `<button class="lrow ${cls}" data-open-meeting="${attrs?.['data-open-meeting'] ?? ''}">${title}|${meta}</button>`,
+        openSheet: (options: Record<string, unknown>) => { sheets.push(options); return { addEventListener() {} }; },
+      },
+      registerScreen(name: string, render: typeof view) { if (name === 'meeting-list') view = render; },
+    });
+    (await view('project')).after();
+    manage.onclick!({ currentTarget: {} });
+    const sheet = sheets[0]!, html = String(sheet.html);
+    // No anchor: a list sheet opens centred on a desktop and as a bottom sheet on a phone, not as the 360 px form popover.
+    expect(sheet.anchor).toBeUndefined();
+    expect(html).not.toContain('sheet-form');
+    expect(html.startsWith('<ul class="meeting-rows meeting-past-list" aria-label="Past meetings">')).toBe(true);
+    expect(html.match(/<li class="meeting-past-row" data-open-meeting="m[12]">/g)).toHaveLength(2);
+    // Date, people, then the quiet delete and the chevron, inside the one row.
+    const first = html.slice(html.indexOf('<li'), html.indexOf('</li>') + 5);
+    expect(first.indexOf('|One, Two</button>')).toBeLessThan(first.indexOf('class="ibtn meeting-del"'));
+    expect(first.indexOf('class="ibtn meeting-del"')).toBeLessThan(first.indexOf('<i>chev</i>'));
+    expect(first).toContain('aria-label="Delete meeting · ');
+    expect(first).not.toMatch(/btn sm ic bad/);
+    // A meeting with nobody listed has no trailing dot in its delete label.
+    expect(html).toMatch(/aria-label="Delete meeting · [^"·]+" title="Delete meeting"/);
+    expect(css).toContain('.meeting-past-row:hover,.meeting-past-row:focus-within{background:var(--panel-2)}');
+    expect(css).toContain('.meeting-del{color:var(--muted)}');
+    expect(css).toContain('.meeting-del:hover,.meeting-del:focus-visible{color:var(--bad-t);background:var(--bad-soft)}');
+  });
+
   it('shows the original request and its delivery failure without an empty chat panel', async () => {
     const html = await render({coordinator:{label:'Lead'},preparation:'chat_in_use',
       operator_brief:'Compare real cases.',preparation_prompt:'Read the records.\nUse plain language.'});
@@ -121,7 +185,11 @@ describe('Meeting brief console', () => {
       source.replace('export default function install','function install')+'\nreturn install;')(
         (fn:()=>void)=>{poll=fn;return 1;},()=>{},{hidden:false});
     installForPoll({
-      api:async()=>reads++===0?defaults:{research_brief:{}},
+      api:async(url:string)=>{
+        if (reads++===0) return defaults;
+        expect(url).toMatch(/\/prepare$/);
+        return {brief_ready:true};
+      },
       components:{$:(selector:keyof typeof nodes)=>nodes[selector],$$:()=>[],esc:String},
       me:()=>({role:'admin'}), redraw:()=>{redraws++;}, addProjectMenuItem(){}, addProjectOverviewLine(){},
       registerScreen(_:string,render:typeof view){view=render;},
@@ -294,4 +362,10 @@ describe('Meeting brief console', () => {
       focusMoved:true, focusReturned:true, next:true, reviewCollapsed:true,
     });
   },75_000);
+});
+
+describe('Meeting schedule spacing', () => {
+  it('keeps the stack gap between the Past list and Manage past meetings', () => {
+    expect(css).toContain('#meetingManagePast{margin-top:var(--s3)}');
+  });
 });

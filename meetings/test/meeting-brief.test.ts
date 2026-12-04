@@ -94,6 +94,27 @@ describe('Meeting brief', () => {
     } finally { db.close(); }
   });
 
+  it('redacts legacy notices without changing their identifiers or delivery cursors', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      migrate(db);
+      migrateModule(db,meetingModule.id,meetingModule.migrationDirectory!,meetingModule.migrations.slice(0,6));
+      db.exec("INSERT INTO agents(id,label,created_at) VALUES ('coordinator','Existing coordinator',1)");
+      const notice = db.prepare("INSERT INTO agent_notices(id,agent_id,seq,kind,body,created_at,delivered_at) VALUES (?,'coordinator',?,?,?,10,11)");
+      notice.run('generation',1,'meeting_prepare','Prepare meeting meeting_fixture.\nPreparation attempt: meetingprep_older.\nPrivate procedure.\nSaved text.');
+      notice.run('legacy',2,'meeting_prepare','Prepare meeting meeting_legacy. Private procedure.');
+      notice.run('chat',3,'meeting_chat','Keep the meeting chat notice.');
+      migrateModule(db,meetingModule.id,meetingModule.migrationDirectory!,meetingModule.migrations);
+      const read = () => db.prepare('SELECT id,seq,delivered_at,body FROM agent_notices ORDER BY seq').all();
+      expect(read()).toEqual([
+        {id:'generation',seq:1,delivered_at:11,body:expect.stringMatching(/^Prepare meeting meeting_fixture\.\nPreparation attempt: meetingprep_older\.\nOpen /)},
+        {id:'legacy',seq:2,delivered_at:11,body:expect.stringMatching(/^Prepare meeting meeting_legacy\.\n\nOpen /)},
+        {id:'chat',seq:3,delivered_at:11,body:'Keep the meeting chat notice.'},
+      ]);
+      expect(JSON.stringify(read())).not.toMatch(/Private procedure|Saved text/);
+    } finally { db.close(); }
+  });
+
   it('keeps every meeting row when core removes an account', () => {
     const db = new DatabaseSync(':memory:');
     const apply = (through: number) => migrateModule(db,meetingModule.id,meetingModule.migrationDirectory!,meetingModule.migrations.slice(0,through));
@@ -160,6 +181,8 @@ describe('Meeting brief', () => {
     expect(board.json()).toMatchObject({ meeting:{room_id:opened.json().room_id}, coordinator:{id:coordinator},people:expect.arrayContaining([{id:expect.stringMatching(/^participant_/),name:'Casey'}]) });
     expect(board.json().people).toHaveLength(2);
     expect(board.json().meeting.focus).toBe(request.focus);
+    // The schedule names the meeting by its focus, so its row says what the meeting was about.
+    expect((await app.fastify.inject({url:path(),headers:member})).json().meetings.find((m:{id:string})=>m.id===meeting)).toMatchObject({focus:request.focus,people:expect.arrayContaining(['Casey'])});
     expect(board.json().preparation).toBe('waiting');
     const order = (app.db.prepare('SELECT preparation_order FROM meetings WHERE id=?').get(meeting) as {preparation_order:string}).preparation_order;
     expect(order).toMatch(/^pca_/);
@@ -168,7 +191,7 @@ describe('Meeting brief', () => {
     expect(failed.preparation).toBe('chat_in_use');
   });
 
-  it('dispatches and retries the exact editable prompt while keeping the operator brief private', async () => {
+  it('dispatches requests without copying the saved prompt into notices', async () => {
     const options = (await app.fastify.inject({url:path('/options'),headers:admin})).json();
     expect(options.preparation_prompt).toContain('meeting_publish_brief');
     const preparation_prompt = 'Start with the earlier attempts.\n\nUse plain language.  ';
@@ -180,10 +203,10 @@ describe('Meeting brief', () => {
     const id = created.json().id;
     const attempt = preparationAttempt(id);
     const notice = (generation:string) => 'Prepare meeting '+id+'.\nPreparation attempt: '+generation+'.\n'
-      + 'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'
+      + 'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Read the saved preparation prompt with meeting_read.\n\n'
       + 'If meeting tools are missing, call session_whoami once if available, then check for the tools again. '
       + 'If they are still missing, tell the operator and stop. Ask them to open a fresh session in your registered coordinator folder '
-      + 'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.\n\n'+preparation_prompt;
+      + 'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.';
     const notices = () => app.db.prepare("SELECT body FROM agent_notices WHERE agent_id=? AND kind='meeting_prepare' AND instr(body,?)=1 ORDER BY seq").all(coordinator,'Prepare meeting '+id+'.');
     expect(notices()).toEqual([{body:notice(attempt)}]);
     const board = (await app.fastify.inject({url:path('/'+id),headers:member})).json();
@@ -443,6 +466,28 @@ describe('Meeting brief', () => {
     });
   });
 
+  it('paginates a filtered evidence search with no duplicates across pages', async () => {
+    const insert = app.db.prepare(`INSERT INTO bp_items(id,project_id,kind,key,title,created_by_kind,created_by_id,created_at,updated_by_kind,updated_at)
+      VALUES (?,?,'finding',?,'Pagination fixture','member',?,?,'member',?)`);
+    const evidence = Array.from({length:26},(_,index)=>'page_fixture_'+index);
+    evidence.forEach((id,index)=>insert.run(id,project,'F-PAGE-'+index,other,index,index));
+    try {
+      await withMcp(async (client)=>{
+        const {structuredContent} = await client.callTool({name:'session_login',arguments:{session_key:coordAuth}});
+        const read = async (offset:number) => (await client.callTool({name:'meeting_read',arguments:{
+          session_token:structuredContent?.session_token,meeting_id:meeting,search:'Pagination fixture',offset,
+        }})).structuredContent;
+        const first = await read(0);
+        const second = await read(24);
+        expect(first).toMatchObject({next_offset:24,items:expect.any(Array)});
+        expect(second).toMatchObject({next_offset:null,items:expect.any(Array)});
+        expect([...(first?.items as {id:string}[]),...(second?.items as {id:string}[])].map(({id})=>id)).toEqual(evidence.toReversed());
+      });
+    } finally {
+      app.db.prepare("DELETE FROM bp_items WHERE project_id=? AND title='Pagination fixture'").run(project);
+    }
+  });
+
   it('removes access from an invited participant when their project grant is removed', async () => {
     const url = path('/'+meeting);
     const before = await app.fastify.inject({url,headers:member});
@@ -454,6 +499,15 @@ describe('Meeting brief', () => {
       const stillVisible = await app.fastify.inject({url,headers:admin});
       expect(stillVisible.statusCode).toBe(200);
       expect(stillVisible.json().people.map((person:{name:string}) => person.name)).not.toContain('Casey');
+      const currentAttempt = preparationAttempt(meeting);
+      expect((await app.fastify.inject({url:url+'/prepare',headers:member})).statusCode).toBe(403);
+      const status = (await app.fastify.inject({url:url+'/prepare',headers:admin})).json();
+      expect(status).toEqual({coordinator:{id:coordinator,label:'Project coordinator'},preparation:expect.any(String),
+        preparation_blocked:expect.stringMatching(/two invited participants/),brief_ready:false});
+      const retried = await app.fastify.inject({method:'POST',url:url+'/prepare',headers:admin,payload:{}});
+      expect(retried.statusCode).toBe(400);
+      expect(retried.json().message).toMatch(/two invited participants/);
+      expect(preparationAttempt(meeting)).toBe(currentAttempt);
       expect(app.db.prepare('SELECT COUNT(*) n FROM meeting_people WHERE meeting_id=? AND user_id=?').get(meeting,other)).toEqual({n:1});
     } finally {
       setAccess.run('["blueprint","tasks"]',other,project);

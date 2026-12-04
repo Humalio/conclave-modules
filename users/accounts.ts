@@ -100,13 +100,18 @@ export class Users extends OperatorPeople {
       .run(id, f.role, f.external, f.org, f.expires_at);
   }
   override projectPeople(projectId: string, ids?: readonly string[]): ProjectPerson[] {
-    const people = this.db.prepare(`SELECT id,COALESCE(NULLIF(display_name,''),username) name,role,external
-      FROM ${ACCOUNTS} admin_users WHERE status='active' AND (expires_at IS NULL OR expires_at>?)
-      ORDER BY name,id`).all(Date.now()) as {id:string;name:string;role:ProjectPerson['role'];external:number}[];
-    return people.filter((person) => !ids || ids.includes(person.id)).flatMap(({id,name,role,external}) => {
+    if (ids?.length===0) return [];
+    const people = this.db.prepare(`SELECT u.id,COALESCE(NULLIF(u.display_name,''),u.username) name,u.role,g.components
+      FROM ${ACCOUNTS} u LEFT JOIN user_project_grants g ON g.user_id=u.id AND g.project_id=?
+      WHERE u.status='active' AND (u.expires_at IS NULL OR u.expires_at>?)
+        AND (u.role='admin' OR g.components IS NOT NULL)
+        ${ids?'AND u.id IN (SELECT value FROM json_each(?))':''}
+      ORDER BY name,u.id`).all(projectId,Date.now(),...(ids?[JSON.stringify(ids)]:[])) as
+      {id:string;name:string;role:ProjectPerson['role'];components:string|null}[];
+    return people.flatMap<ProjectPerson>(({id,name,role,components:granted}) => {
       if (role === 'admin') return [{id,name,role,components:COMPONENTS}];
-      const scope = this.memberScope(id,!!external);
-      const components = COMPONENTS.filter((component) => scope.has(projectId,component));
+      const selected = new Set(JSON.parse(granted ?? '[]') as string[]);
+      const components = COMPONENTS.filter((component) => selected.has(component));
       return components.length ? [{id,name,role,components}] : [];
     });
   }

@@ -9,6 +9,7 @@ const scopes = {
   ['GET ' + route]: 'project_part', ['GET ' + route + '/options']: 'admin', ['POST ' + route]: 'admin',
   ['GET ' + board]: 'project_part', ['DELETE ' + board]: 'admin', ['PUT ' + board + '/connections/:record']: 'project_part',
   ['GET ' + board + '/chat']: 'project_part', ['POST ' + board + '/chat']: 'project_part',
+  ['GET ' + board + '/prepare']: 'project_part',
   ['POST ' + board + '/prepare']: 'admin', ['POST ' + board + '/connections']: 'admin',
   ['PUT ' + board + '/steps/:record']: 'project_part',
 } as const;
@@ -66,7 +67,7 @@ export default defineModule({
   placements: { sidebar: false, projectMenu: true, projectOverview: true, memberProject: 'blueprint' },
   console: { nav: [], screens: ['meeting','meeting-list'] },
   tables: ['meetings','meeting_people','meeting_connections','meeting_steps','meeting_shared_items','meeting_messages'],
-  migrations: ['0001_meetings.sql','0002_comparison.sql','0003_preparation.sql','0004_preparation_order.sql','0005_preparation_attempt.sql','0006_people_without_core_cascade.sql'],
+  migrations: ['0001_meetings.sql','0002_comparison.sql','0003_preparation.sql','0004_preparation_order.sql','0005_preparation_attempt.sql','0006_people_without_core_cascade.sql','0007_remove_prompts_from_notices.sql'],
   migrationDirectory: new URL('./migrations/',import.meta.url),
   setup: ({ db, guard }) => { guards.set(db,guard); return {}; },
   tools: [{stage:'extras',register:({reg,deps})=>{
@@ -96,7 +97,7 @@ export default defineModule({
   contributes: { adminScopes: scopes, memberRoutes:Object.fromEntries(Object.entries(scopes).filter(([,scope])=>scope==='project_part').map(([route])=>[route,'blueprint' as const])), assistantTags:Object.fromEntries(Object.keys(scopes).map((route)=>[route,'never' as const])), notices: { meeting_chat: {}, meeting_prepare: {} },
     tools: {granted:['meeting_read','meeting_suggest','meeting_publish_brief','meeting_say'],readOnly:['meeting_read']},
     roleTools: (role) => role==='coordinator' ? ['tool:meeting_read','tool:meeting_suggest','tool:meeting_publish_brief','tool:meeting_say'] : [],
-    auditEvents: ['meeting.created','meeting.deleted','meeting.message_posted','meeting.prepared','meeting.connection_suggested','meeting.step_suggested','meeting.source_shared','meeting.connection_confirm','meeting.connection_change','meeting.connection_dismiss','meeting.step_confirmed','meeting.step_dismissed'] },
+    auditEvents: Object.fromEntries(['meeting.created','meeting.deleted','meeting.message_posted','meeting.prepared','meeting.connection_suggested','meeting.step_suggested','meeting.source_shared','meeting.connection_confirm','meeting.connection_change','meeting.connection_dismiss','meeting.step_confirmed','meeting.step_dismissed'].map((a) => [a, 'work' as const])) },
   routes: { admin: ({ api, d, actor }) => {
     const meetings = new Meetings({ ...d, guard: guards.get(d.db)! });
     services.set(d.db,meetings);
@@ -118,6 +119,10 @@ export default defineModule({
     api.delete(board, async (req) => {
       const {project,meeting} = params.parse(req.params);
       return meetings.removePast(project,meeting!,actor(req));
+    });
+    api.get(board+'/prepare', async (req) => {
+      const {project,meeting} = params.parse(req.params);
+      return meetings.briefStatus(project,meeting!,actor(req));
     });
     api.post(board+'/prepare', async (req) => {
       const {project,meeting} = params.parse(req.params);

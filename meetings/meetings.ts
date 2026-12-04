@@ -19,6 +19,7 @@ type Person = ProjectPerson;
 type Coordinator = { id: string; label: string; team_id: string };
 type Meeting = { id: string; project_id: string; room_id: string; coordinator_id: string; team_id: string | null; meeting_at: number; lookback_days: number; created_at: number; created_by: string; status: 'planned' | 'held'; focus: string | null; operator_brief: string | null; preparation_prompt: string | null; research_brief: string | null; preparation_order: string | null; preparation_attempt: string | null; published_attempt: string | null };
 type Work = { id: string; key?: string; title: string; kind: string; owner_id: string | null; team_id: string | null; team_name: string | null; status: string | null; updated_at: number; archived?: number };
+type WorkFilter = { search?: string; refs?: readonly string[]; limit?: number; offset?: number };
 type EvidenceRead = { search?: string; offset?: number; source?: string; preparation_attempt?: string };
 export type Comparison = {
   difference: string; impact: string; tradeoff: string; trial: string; success: string;
@@ -36,6 +37,8 @@ const briefSections = (brief: ResearchBrief) => [
 ];
 const preparationPrefix = (meeting: string, attempt: string | null) =>
   'Prepare meeting '+meeting+'.\n'+(attempt ? 'Preparation attempt: '+attempt+'.\n' : '\n');
+const rosterBlocked = 'At least two invited participants need Blueprint access to prepare this brief.';
+const briefReferences = (brief: ResearchBrief | null) => brief ? briefSections(brief).flatMap(({references})=>references) : [];
 
 export class Meetings {
   constructor(private readonly d: MeetingDeps) {}
@@ -91,9 +94,20 @@ export class Meetings {
     const planned = "m.status='planned' AND m.meeting_at>=?";
     const upcoming = this.db.prepare(`${base} AND ${planned} ORDER BY m.meeting_at,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
     const past = this.db.prepare(`${base} AND NOT (${planned}) ORDER BY m.meeting_at DESC,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
+    const listed = [...upcoming.slice(0,100), ...past.slice(0,100)].sort((a,b) => b.meeting_at-a.meeting_at || a.id.localeCompare(b.id));
+    const invitations = this.db.prepare('SELECT meeting_id,user_id FROM meeting_people WHERE meeting_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(listed.map((m)=>m.id))) as { meeting_id: string; user_id: string }[];
+    const participants = new Map(this.people(project,[...new Set(invitations.map(({user_id})=>user_id))]).map((person)=>[person.id,person.name]));
+    const peopleByMeeting = new Map<string,string[]>();
+    for (const {meeting_id,user_id} of invitations) {
+      if (!participants.has(user_id)) continue;
+      const ids = peopleByMeeting.get(meeting_id) ?? [];
+      ids.push(user_id);
+      peopleByMeeting.set(meeting_id,ids);
+    }
     return {
-      meetings: [...upcoming.slice(0,100), ...past.slice(0,100)].sort((a,b) => b.meeting_at-a.meeting_at || a.id.localeCompare(b.id))
-        .map((m) => ({ id: m.id, meeting_at: m.meeting_at, status: m.status, people: this.peopleFor(m).map((p) => p.name) })),
+      meetings: listed.map((m) => ({ id:m.id,meeting_at:m.meeting_at,status:m.status,focus:m.focus||null,
+        people:(peopleByMeeting.get(m.id) ?? []).sort((a,b)=>a.localeCompare(b)).map((user)=>participants.get(user)!) })),
       next: upcoming[0]?.id ?? null,
       more: { upcoming: upcoming.length > 100, past: past.length > 100 },
     };
@@ -125,19 +139,19 @@ export class Meetings {
         .run(meeting, project, room, input.meeting_at, input.lookback_days, coordinator.id, coordinator.team_id, options.organizer, now, input.focus ?? null, input.operator_brief ?? null, prompt);
       for (const person of people) this.db.prepare('INSERT INTO meeting_people VALUES (?,?)').run(meeting, person);
       this.d.audit.event(actor, 'meeting.created', subject(meeting), { project, people: people.length, coordinator: coordinator.id });
-      this.queuePreparation(meeting,coordinator.id,prompt,attempt);
+      this.queuePreparation(meeting,coordinator.id,attempt);
     });
     this.sendPreparation(meeting,coordinator.id,attempt);
     return { id: meeting, room_id: room };
   }
 
-  private queuePreparation(meeting: string, agent: string, prompt: string, attempt: string) {
+  private queuePreparation(meeting: string, agent: string, attempt: string) {
     this.db.prepare('UPDATE meetings SET preparation_attempt=?,preparation_order=NULL WHERE id=?').run(attempt,meeting);
     this.d.keys.notify(agent,'meeting_prepare',preparationPrefix(meeting,attempt)+
-      'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Use the identifier from this notice.\n\n'+
+      'Pass this preparation_attempt to meeting_read and meeting_publish_brief. Read the saved preparation prompt with meeting_read.\n\n'+
       'If meeting tools are missing, call session_whoami once if available, then check for the tools again. '+
       'If they are still missing, tell the operator and stop. Ask them to open a fresh session in your registered coordinator folder '+
-      'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.\n\n'+prompt);
+      'and use Send request again in the meeting. Use the meeting ID and attempt from the newest notice.');
   }
 
   private sendPreparation(meeting: string, agent: string, attempt: string) {
@@ -147,13 +161,14 @@ export class Meetings {
 
   requestBrief(project: string, meeting: string, actor: Actor) {
     const queued = tx(this.db,()=>{
-      const { m, human } = this.participant(project,meeting,actor);
+      const { m, human, people } = this.participant(project,meeting,actor);
       if (human.role !== 'admin') throw denied();
+      if (people.length < 2) throw invalid(rosterBlocked);
       if (!this.coordinators(project).some((agent) => agent.id===m.coordinator_id)) throw invalid('The assigned coordinator is unavailable.');
       const last = this.preparationNotice(m);
       if (last && Date.now()-last.created_at < 60_000) return null;
       const attempt = id('meetingprep');
-      this.queuePreparation(m.id,m.coordinator_id,m.preparation_prompt ?? COMPARISON_PROMPT,attempt);
+      this.queuePreparation(m.id,m.coordinator_id,attempt);
       return { agent:m.coordinator_id, attempt };
     });
     if (queued) this.sendPreparation(meeting,queued.agent,queued.attempt);
@@ -177,31 +192,68 @@ export class Meetings {
     });
   }
 
-  private work(m: Meeting, people: Person[], search = '') {
+  private work(m: Meeting, people: Person[], {search,refs,limit=-1,offset=0}: WorkFilter = {}): Work[] {
     // The human Blueprint reader is project-scoped. Team walls govern agent writes and
     // instructions, so they do not narrow what the meeting's Blueprint readers can see.
     // Vault files are resolved separately by Blueprint and are never included here.
-    const rows = this.db.prepare(`SELECT i.id,i.key,i.kind,i.title,i.team_id,t.name team_name,i.status,i.updated_at,i.archived,
+    if (refs?.length===0) return [];
+    const args: (string|number)[] = [];
+    const parts = [`SELECT 0 source_order,i.id,i.key,i.kind,i.title,i.team_id,t.name team_name,i.status,i.updated_at,i.archived,
       CASE WHEN i.created_by_kind IN ('member','operator') THEN i.created_by_id ELSE ${this.d.users.sql.agentOwner('a.id')} END owner_id
       FROM bp_items i LEFT JOIN agents a ON i.created_by_kind='agent' AND a.id=i.created_by_id LEFT JOIN teams t ON t.id=i.team_id
       WHERE i.project_id=? AND i.deleted_at IS NULL
-      AND (?='' OR instr(lower(i.key || ' ' || i.title || ' ' || coalesce(i.body,'')),lower(?))>0)
-      ORDER BY i.archived,i.updated_at DESC,i.id`)
-      .all(m.project_id,search,search) as Work[];
-    const tasks = people.length>=2 && people.every((person)=>person.components.includes('tasks'))
-      ? this.db.prepare(`SELECT task.id,'task' kind,task.title,task.team_id,team.name team_name,task.status,task.updated_at,
+      ${refs?'AND (i.id IN (SELECT value FROM json_each(?)) OR i.key IN (SELECT value FROM json_each(?)))':''}
+      ${search?"AND instr(lower(i.key || ' ' || i.title || ' ' || coalesce(i.body,'')),lower(?))>0":''}`];
+    const encodedRefs = refs ? JSON.stringify(refs) : null;
+    args.push(m.project_id);
+    if (encodedRefs) args.push(encodedRefs,encodedRefs);
+    if (search) args.push(search);
+    if (people.length>=2 && people.every((person)=>person.components.includes('tasks'))) {
+      parts.push(`SELECT 1 source_order,task.id,NULL key,'task' kind,task.title,task.team_id,team.name team_name,task.status,task.updated_at,NULL archived,
         COALESCE(${this.d.users.sql.taskOrigin('task.id')},${this.d.users.sql.agentOwner('a.id')}) owner_id FROM tasks task JOIN teams team ON task.team_id=team.id
         LEFT JOIN agents a ON a.id=COALESCE(task.assignee_agent_id,task.created_by_agent)
-        WHERE team.project_id=? AND (?='' OR instr(lower(task.title || ' ' || coalesce(task.description,'') || ' ' || coalesce(task.summary,'')),lower(?))>0)
-        ORDER BY task.updated_at DESC,task.id`).all(m.project_id,search,search) as Work[] : [];
-    return [...rows,...tasks].map((work)=>({...work,owner_id:work.owner_id?.split('|')[0] || null}));
+        WHERE team.project_id=? ${refs?'AND task.id IN (SELECT value FROM json_each(?))':''}
+        ${search?"AND instr(lower(task.title || ' ' || coalesce(task.description,'') || ' ' || coalesce(task.summary,'')),lower(?))>0":''}`);
+      args.push(m.project_id);
+      if (encodedRefs) args.push(encodedRefs);
+      if (search) args.push(search);
+    }
+    return (this.db.prepare(`SELECT id,key,kind,title,team_id,team_name,status,updated_at,archived,owner_id
+      FROM (${parts.join(' UNION ALL ')}) ORDER BY source_order,archived,updated_at DESC,id LIMIT ? OFFSET ?`)
+      .all(...args,limit,offset) as Work[]).map(({key,archived,owner_id,...work})=>({
+        ...work,key:key ?? undefined,archived:archived ?? undefined,owner_id:owner_id?.split('|')[0] || null,
+      }));
   }
 
   board(project: string, meeting: string, actor: Actor) {
     const { m, people, human } = this.participant(project,meeting,actor);
-    const board = this.view(m,people,human.id);
+    const board = this.view(m,people,human.id,this.work(m,people));
     return human.role==='admin' ? { ...board, preparation_prompt:m.preparation_prompt ?? COMPARISON_PROMPT,
       operator_brief:m.operator_brief } : board;
+  }
+
+  briefStatus(project: string, meeting: string, actor: Actor) {
+    const {m,people} = this.participant(project,meeting,actor);
+    const prepared = m.research_brief ? JSON.parse(m.research_brief) as ResearchBrief : null;
+    return {...this.briefProgress(m,people),brief_ready:!!this.readableBrief(m,people,prepared)};
+  }
+
+  private briefProgress(m: Meeting, people: Person[]) {
+    const coordinator = this.coordinators(m.project_id).find((agent) => agent.id === m.coordinator_id);
+    return {
+      coordinator: coordinator ? { id:coordinator.id,label:coordinator.label } : null,
+      preparation: this.preparationStatus(m),
+      preparation_blocked: people.length < 2 ? rosterBlocked : null,
+    };
+  }
+
+  private readableBrief(m: Meeting, people: Person[], brief: ResearchBrief | null, accessible?: Set<string>) {
+    if (!brief) return null;
+    const roster = new Set(people.map(({id})=>personRef(m.id,id)));
+    if (brief.programmes.length!==roster.size || !brief.programmes.every(({participant})=>roster.has(participant))) return null;
+    const refs = briefReferences(brief);
+    const visible = accessible ?? new Set(this.work(m,people,{refs}).map(({id})=>id));
+    return refs.every((ref)=>visible.has(ref)) ? brief : null;
   }
 
   private preparationStatus(m: Meeting) {
@@ -214,34 +266,32 @@ export class Meetings {
     return 'waiting';
   }
 
-  private view(m: Meeting, people: Person[], human: string | null, items = this.work(m,people)) {
+  private view(m: Meeting, people: Person[], human: string | null, items?: Work[]) {
+    const pairs = this.db.prepare('SELECT * FROM meeting_connections WHERE meeting_id=? ORDER BY id').all(m.id) as Pair[];
+    const prepared = m.research_brief ? JSON.parse(m.research_brief) as ResearchBrief : null;
+    const connections = pairs.map(({comparison,...pair})=>({...pair,comparison:comparison?JSON.parse(comparison) as Comparison:null}));
+    items ??= this.work(m,people,{refs:[
+      ...briefReferences(prepared),
+      ...connections.flatMap((pair)=>[pair.item_a,pair.item_b,...(pair.comparison?.references ?? [])]),
+    ]});
     const participantIds = new Set(people.map((person)=>person.id));
     const accessible = new Set(items.map((item)=>item.id));
     const visible = new Map(items.filter((item)=>item.owner_id && participantIds.has(item.owner_id)).map((item) => [item.id,item.owner_id]));
-    const pairs = this.db.prepare('SELECT * FROM meeting_connections WHERE meeting_id=? ORDER BY id').all(m.id) as Pair[];
     // Named columns: who confirmed a step is an account id, and the board shows pseudonyms and names only.
     const steps = (meeting: string) => this.db.prepare('SELECT s.id,s.meeting_id,s.title,s.owner_id,s.target_at,s.task_id,s.milestone_key,s.state,s.reviewed_at,t.status task_status FROM meeting_steps s LEFT JOIN tasks t ON t.id=s.task_id WHERE s.meeting_id=? ORDER BY s.id').all(meeting) as Step[];
     const previous = human ? this.db.prepare('SELECT m.id,m.meeting_at FROM meetings m JOIN meeting_people p ON p.meeting_id=m.id WHERE m.project_id=? AND m.meeting_at<? AND p.user_id=? ORDER BY m.meeting_at DESC,m.id LIMIT 1').get(m.project_id,m.meeting_at,human) as { id: string; meeting_at: number } | undefined : undefined;
-    const coordinator = this.coordinators(m.project_id).find((agent) => agent.id === m.coordinator_id);
     const author = (account: string | null) => people.find((person) => person.id === account);
     const showStep = (step: Step) => ({ ...step, owner_id: personRef(m.id,step.owner_id), owner_name: author(step.owner_id)?.name ?? 'A participant' });
     const participants = people.map(({ id, name }) => ({ id: personRef(m.id,id), name }));
     const { created_by, operator_brief, preparation_prompt, research_brief, preparation_order, preparation_attempt, published_attempt, ...meeting } = m;
-    const prepared = research_brief ? JSON.parse(research_brief) as ResearchBrief : null;
-    const roster = new Set(participants.map(({id})=>id));
-    const readableBrief = prepared && prepared.programmes.length===roster.size
-      && prepared.programmes.every(({participant})=>roster.has(participant))
-      && briefSections(prepared).every(({references})=>references.every((ref)=>accessible.has(ref))) ? prepared : null;
     return {
-      meeting, people: participants, coordinator: coordinator ? { id: coordinator.id, label: coordinator.label } : null,
-      research_brief: readableBrief,
+      meeting, people: participants, ...this.briefProgress(m,people),
+      research_brief: this.readableBrief(m,people,prepared,accessible),
       items: items.map((item) => this.publicWork(m,item)),
-      preparation: this.preparationStatus(m),
-      connections: pairs.flatMap(({reviewed_by,comparison,...pair})=>{
+      connections: connections.flatMap(({reviewed_by,comparison,...pair})=>{
         if (!visible.has(pair.item_a) || !visible.has(pair.item_b) || visible.get(pair.item_a) === visible.get(pair.item_b)) return [];
-        const detail = comparison ? JSON.parse(comparison) as Comparison : null;
-        if (detail?.references?.some((ref)=>!accessible.has(ref))) return [];
-        return [{...pair,comparison:detail,reviewed_by:author(reviewed_by)?.name ?? null}];
+        if (comparison?.references?.some((ref)=>!accessible.has(ref))) return [];
+        return [{...pair,comparison,reviewed_by:author(reviewed_by)?.name ?? null}];
       }),
       steps: steps(m.id).map(showStep),
       previous: previous ? { ...previous, steps: steps(previous.id).filter((step) => step.state === 'confirmed').map(showStep) } : null,
@@ -271,20 +321,19 @@ export class Meetings {
     if (request.preparation_attempt && request.preparation_attempt!==m.preparation_attempt) throw this.supersededPreparation();
     const offset = request.offset ?? 0;
     if (request.source) return this.readEvidence(m,people,request.source,offset);
-    const items = this.work(m,people,request.search?.trim());
-    const next_offset = offset + EVIDENCE_PAGE < items.length ? offset + EVIDENCE_PAGE : null;
-    const page = items.slice(offset,offset+EVIDENCE_PAGE).map((item)=>this.publicWork(m,item));
+    const items = this.work(m,people,{search:request.search?.trim(),offset,limit:EVIDENCE_PAGE+1});
+    const next_offset = items.length > EVIDENCE_PAGE ? offset + EVIDENCE_PAGE : null;
+    const page = items.slice(0,EVIDENCE_PAGE).map((item)=>this.publicWork(m,item));
     const evidence = { items:page,next_offset };
     if (offset || request.search) return { ...evidence,trust:'L2' };
-    const brief = this.view(m,people,null,items);
+    const brief = this.view(m,people,null);
     return { ...brief,...evidence,operator_brief:m.operator_brief,preparation_prompt:m.preparation_prompt ?? COMPARISON_PROMPT,
       preparation_pending:!m.research_brief || m.published_attempt!==m.preparation_attempt,
       messages:this.readMessages(m.id,after,10),trust:'L2' };
   }
 
   private readEvidence(m: Meeting, people: Person[], ref: string, offset: number) {
-    const items = this.work(m,people);
-    const item = items.find((source)=>source.key===ref || source.id===ref);
+    const [item] = this.work(m,people,{refs:[ref],limit:1});
     if (!item) throw new KeyError('not_found','This source is unavailable.');
     const sql = item.kind==='task'
       ? "SELECT substr(coalesce(description,'') || char(10) || coalesce(summary,''),?,?) text FROM tasks WHERE id=?"
@@ -325,7 +374,7 @@ export class Meetings {
     if (JSON.stringify(brief).length>55_000) throw invalid('Shorten the brief before publishing it.');
     if (this.d.guard.scan(brief)) throw invalid('Remove credentials from the brief.');
     const ids = new Map<string,string>();
-    for (const item of this.work(m,people)) {
+    for (const item of this.work(m,people,{refs:briefReferences(brief)})) {
       ids.set(item.id,item.id);
       if (item.key) ids.set(item.key,item.id);
     }
@@ -382,7 +431,8 @@ export class Meetings {
 
   private saveConnection(m: Meeting, people: Person[], actor: Actor, connection: Connection) {
     const { item_a,item_b,relation,direction,sentence,comparison } = connection;
-    const visible=this.work(m,people), a=visible.find((item)=>item.id===item_a), b=visible.find((item)=>item.id===item_b);
+    const visible=this.work(m,people,{refs:[item_a,item_b,...(comparison?.references ?? [])]});
+    const a=visible.find((item)=>item.id===item_a), b=visible.find((item)=>item.id===item_b);
     if (!a || !b) throw invalid('Use visible source record IDs from meeting_read for item_a and item_b. Blueprint keys are labels.');
     if (a.id===b.id || !people.some((person)=>person.id===a.owner_id) || !people.some((person)=>person.id===b.owner_id) || a.owner_id===b.owner_id) {
       throw invalid('Choose two visible sources from different participants.');
@@ -456,10 +506,10 @@ export class Meetings {
     const { m, people, human } = this.participant(project,meeting,actor);
     const pair = this.db.prepare('SELECT * FROM meeting_connections WHERE meeting_id=? AND id=?').get(m.id,pairId) as Pair | undefined;
     if (!pair) throw denied();
-    const work = new Map(this.work(m,people).map((item) => [item.id,item]));
+    const comparison = pair.comparison ? JSON.parse(pair.comparison) as Comparison : null;
+    const work = new Map(this.work(m,people,{refs:[pair.item_a,pair.item_b,...(comparison?.references ?? [])]}).map((item) => [item.id,item]));
     const participants = new Set(people.map((person) => person.id));
     const a = work.get(pair.item_a), b = work.get(pair.item_b);
-    const comparison = pair.comparison ? JSON.parse(pair.comparison) as Comparison : null;
     if (!a?.owner_id || !b?.owner_id || a.owner_id === b.owner_id || !participants.has(a.owner_id) || !participants.has(b.owner_id)
         || comparison?.references?.some((ref) => !work.has(ref))) throw denied();
     const relation = decision.action === 'change' ? decision.relation : pair.relation;
