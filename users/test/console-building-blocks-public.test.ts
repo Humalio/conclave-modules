@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const OWN = ['meetings', 'users']; // this repository's modules with a console
+const OWN = ['meetings', 'skills', 'users']; // this repository's modules with a console
 const root = process.cwd();
 const app = readFileSync(join(root, 'public', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
 const keys = (block: string) => block.split('\n').filter((line) => !line.trim().startsWith('//')).join(' ').split(',')

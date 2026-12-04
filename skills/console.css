@@ -1,0 +1,55 @@
+/* Skills (docs/design-guidelines.md, Skills screens): the library, one skill's page and the approval view */
+.sk-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}
+.sk-tools .sel{flex:0 1 260px;max-width:100%;min-width:0}
+.sk-tools .btn{margin-left:auto}
+.sk-desc{margin:0 0 var(--s1);font:var(--t-body);overflow-wrap:anywhere}
+.sk-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);margin-top:var(--s3);align-items:start}
+.sk-col{display:flex;flex-direction:column;gap:var(--s3);min-width:0}
+.sk-col>.pcard{margin:0;min-width:0}
+.sk-col .meta,.sk-warn .meta,.sk-intro .meta{white-space:normal;overflow-wrap:anywhere}
+.sk-col .lrow-meta{white-space:normal}
+@media (min-width:1180px){.sk-cols{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+.sk-warn{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);margin-top:var(--s3);padding:var(--s3) var(--s4);border-radius:var(--r-lg);background:var(--warn-soft)}
+.sk-warn>svg{flex:none;color:var(--warn-t)}
+.sk-warn-t{flex:1;min-width:200px}
+.sk-warn-t p{margin:0}
+.sk-pre{margin:0;max-width:100%;overflow:auto;padding:var(--s3);border-radius:var(--r-md);border:1px solid var(--line);background:var(--panel-2);font:var(--t-id);white-space:pre-wrap;overflow-wrap:anywhere}
+.sk-doc .sk-pre{max-height:420px}
+.sk-doc>.meta{margin:var(--s2) 0 0}
+.sk-intro{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);margin:var(--s2) 0 var(--s3)}
+.sk-intro p{flex:1;min-width:240px;margin:0}
+.sk-file{margin-bottom:var(--s3);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);overflow:hidden}
+.sk-file>header{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+.sk-file h3{margin:0;min-width:0;font:var(--t-id);font-weight:600;overflow-wrap:anywhere}
+.sk-bytes{margin-left:auto}
+.sk-file>.sk-pre,.sk-file>.df{border:0;border-radius:0;background:transparent}
+/* A file is read whole: long lines wrap, so nothing is out of sight to the right. */
+.sk-file>.df div{white-space:pre-wrap;min-width:0;overflow-wrap:anywhere}
+.sk-img{display:block;max-width:100%;margin:var(--s3) auto}
+.sk-none{margin:0;padding:var(--s3);white-space:normal}
+.sk-hid{padding:0 2px;border-radius:var(--r-chip);background:var(--bad-soft);color:var(--bad-t)}
+.sk-hidnote{display:flex;gap:var(--s2);align-items:flex-start;margin:0;padding:var(--s2) var(--s3);background:var(--warn-soft);color:var(--warn-t)}
+.sk-hidnote svg{flex:none}
+.sk-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2);position:sticky;bottom:0;padding:var(--s3) 0;border-top:1px solid var(--line);background:var(--panel)}
+.sk-foot .meta{margin-right:auto;white-space:normal}
+.sk-foot .btn{height:var(--h-touch)}
+.sk-form .sk-up,.sk-form .sk-write{display:flex;flex-direction:column;gap:var(--s3)}
+.sk-form [hidden]{display:none}
+.sk-form .meta{margin:0;white-space:normal}
+.sk-picks{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.sk-picks .inp{flex:1;min-width:180px}
+.sk-edit textarea{white-space:pre;overflow:auto;font:var(--t-id)}
+@media (max-width:767.98px){
+  .sk-tools .sel{flex:1 1 100%}
+  .sk-tools .btn{flex:1;height:var(--h-touch)}
+  .sk-foot{bottom:calc(var(--h-nav) + env(safe-area-inset-bottom))}
+  .sk-foot .meta{flex:1 1 100%}
+  .sk-foot .btn{flex:1}
+  .sk-intro .seg{height:auto}
+  .sk-intro .seg button{min-height:var(--h-touch)}
+}
+@media (min-width:768px){.sk-col>.pcard{padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel-2)}.sk-col .sk-pre{background:var(--panel)}}
+/* The library row says version, who and use in full, on two lines where one is not enough. */
+.sk-row .lrow-meta{white-space:normal;overflow-wrap:anywhere}
+.sk-row.lrow,.sk-col .lrow{height:auto;min-height:56px} /* a meta line that wraps makes its row taller */
+@media (max-width:767.98px){.sk-warn>.btn,.sk-todo .lrow-trail .btn{height:var(--h-touch)}.sk-warn>.btn,.sk-warn>.meta{flex:1 1 100%}.sk-todo .lrow{flex-wrap:wrap;height:auto;row-gap:var(--s2)}.sk-todo .lrow-trail{flex:1 1 100%}.sk-todo .lrow-trail .btn{flex:1}}
