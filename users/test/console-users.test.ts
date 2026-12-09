@@ -13,6 +13,11 @@ const css = readFileSync(join(process.cwd(), 'public', 'style.css'), 'utf8');
 const fn = (name: string, source = js) => { const i = source.indexOf(`function ${name}(`); expect(i, name).toBeGreaterThan(-1); return source.slice(i, source.indexOf(source === js ? '\n}\n' : '\n  }\n', i)); };
 
 describe('console: users without setup links', () => {
+  it('places search before the user category tabs', () => {
+    const toolbar = users.slice(users.indexOf('b: vtools('), users.indexOf('id="usL"'));
+    expect(toolbar).toContain('id="usQ"');
+    expect(toolbar.indexOf('id="usF"')).toBeGreaterThan(toolbar.indexOf('id="usQ"'));
+  });
   it('uses a single accessible field to search owned agents and keeps the expiry field without the helper sentence', () => {
     expect(users).toContain('id="usAgentSearch" aria-label="Search owned agents" placeholder="Search owned agents"');
     expect(users).not.toContain('An external partner starts with an end date.');

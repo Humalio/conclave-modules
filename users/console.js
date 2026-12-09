@@ -70,8 +70,8 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
     return {
       t: `${ic('user')}Users <span class="n">${U.list.length}</span>`,
       a: `<button class="btn sm pri" id="usAdd">${ic('plus')}Grant access</button>`,
-      b: vtools(`<div class="seg" id="usF" role="group" aria-label="Show users">${UF_SEG.map(([v, l, fn]) => `<button type="button" data-f="${v}" class="${UF.f === v ? 'on' : ''}" aria-pressed="${UF.f === v}">${l} <span class="tabn only-d">${U.list.filter(fn).length}</span></button>`).join('')}</div>
-        <div class="srch pc-q">${ic('search')}<input class="inp" id="usQ" type="search" placeholder="Search users, organisations, projects" aria-label="Search users" value="${esc(UF.q)}" autocomplete="off"></div>`)
+      b: vtools(`<div class="srch">${ic('search')}<input class="inp" id="usQ" type="search" placeholder="Search users, organisations, projects" aria-label="Search users" value="${esc(UF.q)}" autocomplete="off"></div>
+        <div class="seg" id="usF" role="group" aria-label="Show users">${UF_SEG.map(([v, l, fn]) => `<button type="button" data-f="${v}" class="${UF.f === v ? 'on' : ''}" aria-pressed="${UF.f === v}">${l} <span class="tabn only-d">${U.list.filter(fn).length}</span></button>`).join('')}</div>`)
         + `<div class="pcard pc-card" id="usL">${usList()}</div><div class="actionbar only-m"><button type="button" class="btn pri" id="usAddM">${ic('plus')}Grant access</button></div>`,
       after() {
         const draw = () => { $('#usL').innerHTML = usList(); };
