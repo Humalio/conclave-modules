@@ -101,7 +101,9 @@ export default defineModule({
   routes: { admin: ({ api, d, actor }) => {
     const meetings = new Meetings({ ...d, guard: guards.get(d.db)! });
     services.set(d.db,meetings);
-    api.get(route, async (req) => meetings.list(params.parse(req.params).project, actor(req)));
+    // `limit` (1 to 100) caps each of Upcoming and Past: the team page asks for 1 to learn whether the project has any meeting at all.
+    api.get(route, async (req) => meetings.list(params.parse(req.params).project, actor(req),
+      z.object({ limit: z.coerce.number().int().min(1).max(100).optional() }).parse(req.query ?? {}).limit));
     api.get(route + '/options', async (req) => meetings.options(params.parse(req.params).project, actor(req)));
     api.post(route, async (req, reply) => {
       const input = z.object({

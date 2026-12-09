@@ -66,6 +66,26 @@ describe('Meeting brief console', () => {
     expect(await projectMenu({ project: { id: 'portfolio', ecosystem: true } })).toEqual([]);
   });
 
+  it('shows the team page card only when the project has a meeting, asking for one', async () => {
+    const card = async (meetings: unknown[] | null) => {
+      let line!: (context: { project: { id: string; ecosystem?: boolean } }) => Promise<unknown>;
+      const asked: string[] = [];
+      install({
+        api: async (url: string) => { asked.push(url); if (!meetings) throw new Error('forbidden'); return { meetings }; },
+        components: { routeOf: () => '#schedule' }, me: () => ({ role: 'admin' }),
+        addProjectMenuItem() {}, addProjectOverviewLine(callback: typeof line) { line = callback; }, registerScreen() {},
+      });
+      return { line: await line({ project: { id: 'project' } }), asked, portfolio: await line({ project: { id: 'portfolio', ecosystem: true } }) };
+    };
+    const empty = await card([]);
+    expect(empty.line).toBeNull();
+    expect(empty.asked).toEqual(['/projects/project/meeting-brief?limit=1']);
+    expect((await card([{ meeting_at: 0, status: 'held', people: [] }])).line)
+      .toEqual({ label: 'Meeting schedule', detail: 'Upcoming and past meetings', href: '#schedule' });
+    expect((await card(null)).line).toBeNull();
+    expect(empty.portfolio).toBeNull();
+  });
+
   it('leaves out an empty schedule section, and shows one line when there are no meetings', async () => {
     const schedule = async (meetings: unknown[]) => {
       const views: Record<string, (arg: string) => Promise<{ t: string; a: string; b: string }>> = {};
@@ -337,7 +357,7 @@ describe('Meeting brief console', () => {
         [...source.querySelectorAll('dd')].map((answer)=>answer.textContent).join(' | '));
       trace.querySelector('[data-meeting-branch="critique"]').click();
       const critique = detail().includes('Cost is unknown') && [...trace.querySelectorAll('[data-meeting-source-evidence]')].every((node)=>node.hidden);
-      const reviewCollapsed = !trace.querySelector('.meeting-review').open;
+      const reviewShown = trace.querySelector('.meeting-review').tagName === 'SECTION' && !!trace.querySelector('.meeting-review [data-meeting-pair$="|dismiss"]').offsetParent;
       const test = trace.querySelector('[data-meeting-branch="test"]');
       test.focus();
       test.click();
@@ -349,7 +369,7 @@ describe('Meeting brief console', () => {
       const fits = traceFits && doc.documentElement.scrollWidth <= win.innerWidth;
       doc.querySelector('[data-meeting-network-page="1"]').click();
       const next = doc.querySelectorAll('[data-meeting-edge]').length===1;
-      return {fits,preview,evidence,evidenceBySource,critique,jointTest,decision,focusMoved,focusReturned,next,reviewCollapsed};
+      return {fits,preview,evidence,evidenceBySource,critique,jointTest,decision,focusMoved,focusReturned,next,reviewShown};
     }`);
     expect(views).toHaveLength(4);
     for (const view of views) expect(view).toMatchObject({
@@ -359,7 +379,7 @@ describe('Meeting brief console', () => {
         'Checks collision constraints | Fast collision checks | Assumes rigid contacts | Benchmarked implementation',
       ],
       critique:true, jointTest:true, decision:'Run a benchmark before choosing a solver.',
-      focusMoved:true, focusReturned:true, next:true, reviewCollapsed:true,
+      focusMoved:true, focusReturned:true, next:true, reviewShown:true,
     });
   },75_000);
 });

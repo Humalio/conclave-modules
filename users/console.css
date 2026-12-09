@@ -9,7 +9,7 @@
 .us-profile-form:not([hidden]){display:grid;gap:var(--s3)}
 .us-profile-fields>.us-sw{grid-column:1 / -1}
 .us-profile-form .err:empty{display:none}
-.us-agent-search{max-inline-size:36ch;margin-block-end:var(--s3)}
+.us-agent-search{inline-size:100%;max-inline-size:36ch;margin-block-end:var(--s3)}
 .us-agent-grid{gap:var(--s2)}
 .us-agent-link{display:flex;gap:var(--s2);align-items:center;min-height:var(--h-touch);min-width:0;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-md);color:var(--text);background:var(--panel);text-decoration:none;overflow-wrap:anywhere}
 .us-agent-link svg{flex:none;color:var(--muted)}

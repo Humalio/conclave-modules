@@ -87,14 +87,15 @@ export class Meetings {
     return { m, people, human };
   }
 
-  list(project: string, actor: Actor) {
+  /** The caller's meetings in the project: at most `limit` upcoming and `limit` past (100 by default), and whether either has more. */
+  list(project: string, actor: Actor, limit = 100) {
     const { human } = this.project(project, actor);
     const base = 'SELECT m.* FROM meetings m JOIN meeting_people p ON p.meeting_id=m.id WHERE m.project_id=? AND p.user_id=?';
     const now = Date.now();
     const planned = "m.status='planned' AND m.meeting_at>=?";
-    const upcoming = this.db.prepare(`${base} AND ${planned} ORDER BY m.meeting_at,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
-    const past = this.db.prepare(`${base} AND NOT (${planned}) ORDER BY m.meeting_at DESC,m.id LIMIT 101`).all(project, human.id, now) as Meeting[];
-    const listed = [...upcoming.slice(0,100), ...past.slice(0,100)].sort((a,b) => b.meeting_at-a.meeting_at || a.id.localeCompare(b.id));
+    const upcoming = this.db.prepare(`${base} AND ${planned} ORDER BY m.meeting_at,m.id LIMIT ?`).all(project, human.id, now, limit + 1) as Meeting[];
+    const past = this.db.prepare(`${base} AND NOT (${planned}) ORDER BY m.meeting_at DESC,m.id LIMIT ?`).all(project, human.id, now, limit + 1) as Meeting[];
+    const listed = [...upcoming.slice(0,limit), ...past.slice(0,limit)].sort((a,b) => b.meeting_at-a.meeting_at || a.id.localeCompare(b.id));
     const invitations = this.db.prepare('SELECT meeting_id,user_id FROM meeting_people WHERE meeting_id IN (SELECT value FROM json_each(?))')
       .all(JSON.stringify(listed.map((m)=>m.id))) as { meeting_id: string; user_id: string }[];
     const participants = new Map(this.people(project,[...new Set(invitations.map(({user_id})=>user_id))]).map((person)=>[person.id,person.name]));
@@ -109,7 +110,7 @@ export class Meetings {
       meetings: listed.map((m) => ({ id:m.id,meeting_at:m.meeting_at,status:m.status,focus:m.focus||null,
         people:(peopleByMeeting.get(m.id) ?? []).sort((a,b)=>a.localeCompare(b)).map((user)=>participants.get(user)!) })),
       next: upcoming[0]?.id ?? null,
-      more: { upcoming: upcoming.length > 100, past: past.length > 100 },
+      more: { upcoming: upcoming.length > limit, past: past.length > limit },
     };
   }
 

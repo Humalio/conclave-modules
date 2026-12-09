@@ -527,6 +527,17 @@ describe('Meeting brief', () => {
     expect(app.db.prepare("SELECT COUNT(*) n FROM tasks WHERE title='Compare the evidence'").get()).toEqual({n:1});
   });
 
+  it('lists at most `limit` upcoming and past meetings, so the team page can ask whether there is any', async () => {
+    for (const days of [2, 3]) expect((await app.fastify.inject({ method:'POST', url:path(), headers:admin,
+      payload:{ people:[owner,other], meeting_at:Date.now()-days*86_400_000, lookback_days:30 } })).statusCode).toBe(201);
+    const one = (await app.fastify.inject({ url:path('?limit=1'), headers:admin })).json();
+    const now = Date.now();
+    expect(one.meetings.filter((m:{meeting_at:number;status:string}) => m.status==='held' || m.meeting_at<now)).toHaveLength(1);
+    expect(one.more.past).toBe(true);
+    expect((await app.fastify.inject({ url:path(), headers:admin })).json().meetings.length).toBeGreaterThan(one.meetings.length);
+    expect((await app.fastify.inject({ url:path('?limit=0'), headers:admin })).statusCode).toBe(400);
+  });
+
   it('lets only the operator delete a past brief and keeps its project work', async () => {
     const created = await app.fastify.inject({ method:'POST', url:path(), headers:admin,
       payload:{ people:[owner,other], meeting_at:Date.now()-86_400_000, lookback_days:30 } });

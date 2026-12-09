@@ -94,8 +94,11 @@ export default function install(mount) {
       {label:'Meeting schedule',icon:'clock',group:'briefings',section:'read',fn:()=>mount.open('meeting-list',project.id)},
     ];
   });
+  // The team page's card shows only when the project has a meeting: one upcoming and one past are enough to know. The project menu keeps its entry.
   mount.addProjectOverviewLine(async ({project})=>{
     if(project.ecosystem) return null;
+    const {meetings}=await api(base(project.id)+'?limit=1').catch(()=>({meetings:[]}));
+    if(!meetings?.length) return null;
     return {label:'Meeting schedule',detail:'Upcoming and past meetings',href:routeOf('meeting-list',project.id)};
   });
 
@@ -360,14 +363,14 @@ export default function install(mount) {
         ${id==='evidence'&&links?`<ul class="meeting-references" aria-label="Additional sources">${links}</ul>`:''}
       </section>`).join('')}`:'<p class="meta">The full comparison is awaiting preparation.</p>'}
       ${pair.state==='suggested'? `<div class="meeting-actions meeting-edit"><button type="button" class="btn sm pri" data-meeting-pair="${esc(pair.id)}|confirm">Confirm comparison</button></div>`:''}
-      <details class="meeting-detail meeting-review meeting-edit">
-        <summary>Review · ${esc(stateName[pair.state])}</summary>
+      <section class="meeting-review meeting-edit" aria-label="Review">
+        ${overline('Review · ' + stateName[pair.state])}
         ${pair.reviewed_by?`<p class="meta">${esc(pair.reviewed_by)} · ${esc(dt(pair.reviewed_at))}</p>`:''}
         <div class="meeting-actions">
           <button type="button" class="btn sm" data-meeting-pair="${esc(pair.id)}|change">Change type</button>
           <button type="button" class="btn sm" data-meeting-pair="${esc(pair.id)}|dismiss">Dismiss</button>
         </div>
-      </details>
+      </section>
     </article>`;
   }
 
@@ -485,8 +488,7 @@ export default function install(mount) {
         ${steps.length ? `<section class="pcard" aria-label="How we move forward">${overline('How we move forward')}
           ${steps.map((entry)=>step(project,result.meeting,entry,true)).join('')}
         </section>` : ''}
-        ${previous?`<details class="meeting-detail meeting-edit"><summary>Previous meeting · ${esc(localDay(previous.meeting_at))}</summary>
-          <a class="btn sm" href="${esc(address(project,previous.id))}">Open previous meeting</a></details>`:''}
+        ${previous?`<p class="meeting-edit meeting-prev"><a class="btn sm" href="${esc(address(project,previous.id))}">Open previous meeting · ${esc(localDay(previous.meeting_at))}</a></p>`:''}
         </div>
         ${brief?`<details class="meeting-edit meeting-chat-panel meeting-detail" aria-label="Meeting chat">
           <summary>Chat</summary>

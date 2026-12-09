@@ -90,7 +90,7 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
     const role = u?.role || 'member';
     return `${u ? '' : `<label class="fld"><span class="vlabel">Username</span><input class="inp mono" id="usU" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="ana.ribeiro"></label>`}
       <label class="fld"><span class="vlabel">Name</span><input class="inp" id="usN" maxlength="120" autocomplete="off" value="${esc(u?.display_name || '')}" placeholder="Ana Ribeiro"></label>
-      <div class="fld"><span class="vlabel">Kind</span><nav class="seg eq" id="usK" role="group" aria-label="Kind">${[['col', 'Colleague', !u?.external], ['ext', 'External partner', !!u?.external]].map(([v, l, on]) => `<button type="button" data-v="${v}" class="${on ? 'on' : ''}" aria-pressed="${on}">${l}</button>`).join('')}</nav><span class="hint">An external partner starts with an end date.</span></div>
+      <div class="fld"><span class="vlabel">Kind</span><nav class="seg eq" id="usK" role="group" aria-label="Kind">${[['col', 'Colleague', !u?.external], ['ext', 'External partner', !!u?.external]].map(([v, l, on]) => `<button type="button" data-v="${v}" class="${on ? 'on' : ''}" aria-pressed="${on}">${l}</button>`).join('')}</nav></div>
       <label class="fld"><span class="vlabel">Organisation (optional)</span><input class="inp" id="usO" maxlength="120" autocomplete="off" value="${esc(u?.org || '')}" placeholder="Partner lab"></label>
       <div class="fld"><span class="vlabel">Role</span><nav class="seg eq" id="usR" role="group" aria-label="Role">${[['member', 'Collaborator'], ['admin', 'Admin']].map(([v, l]) => `<button type="button" data-v="${v}" class="${role === v ? 'on' : ''}" aria-pressed="${role === v}">${l}</button>`).join('')}</nav></div>
       <label class="fld"><span class="vlabel">Access ends (optional)</span><input class="inp" type="date" id="usE" min="${muDay(Date.now() + 86400000)}" value="${u?.expires_at ? muDay(u.expires_at) : ''}"></label>
@@ -177,7 +177,7 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
       } });
     });
     const owns = OWNED.length ? `<section class="pcard kd-card">${kd(`Owns agents · ${OWNED.length}`, `<button type="button" class="btn sm" id="usHo">Hand on</button>`)}
-      ${OWNED.length > 6 ? `<label class="fld us-agent-search"><span class="vlabel">Find an owned agent</span><input class="inp" type="search" id="usAgentSearch" autocomplete="off"></label>` : ''}
+      ${OWNED.length > 6 ? `<input class="inp us-agent-search" type="search" id="usAgentSearch" aria-label="Search owned agents" placeholder="Search owned agents" autocomplete="off">` : ''}
       <div class="us-agent-grid" id="usAgentGrid"></div><button type="button" class="btn sm" id="usAgentMore" aria-controls="usAgentGrid" hidden></button></section>` : '';
     const doReset = (anchor) => fbSheet({ title: 'Reset password', anchor, label: 'Reset password', tone: 'bad', dismiss: 'Keep password',
       fields: `<p class="hint">Signs ${esc(muName(u))} out everywhere. Shown once.</p>`,
