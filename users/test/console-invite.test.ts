@@ -214,7 +214,9 @@ function console_(answers: Record<string, unknown>) {
     fbSheet: (o: any) => { const sh = $(`sheet${log.sheets.length}`); log.sheets.push({ ...o, sh }); return sh; },
     openSheet: (o: any) => { const sh = $(`card${log.cards.length}`); log.cards.push({ ...o, sh }); return sh; },
     toast: (m: string) => log.toasts.push(m), run: (f: () => Promise<unknown>) => f(), onceArm: (_: unknown, what: string) => log.once.push(what),
-    openTeam: (id: string) => log.opened.push(id), redraw: () => { log.redraws++; },
+    openTeam: (id: string) => log.opened.push(id), openAccess: (uid: string, pid: string) => log.opened.push(`${uid}/${pid}`),
+    row: ({ title }: { title: string }) => title, routeOf: (screen: string, arg: string) => `#${screen}/${arg}`,
+    redraw: () => { log.redraws++; },
   };
   return { ui, $, log, refuseWith: (e: Error | null) => { refuse = e; }, invites: projectInvites(ui) };
 }
@@ -323,8 +325,8 @@ describe('the People card and Withdraw', () => {
   const open = { id: 'pin_1', user: { id: 'u_a', name: 'Ana', username: 'ana' }, how: 'independent', expires_at: Date.UTC(2026, 11, 4), agent: { invite_id: 'inv_1', team: { id: 'tm_j', name: "Ana's workspace", status: 'draft' }, team_role: 'coordinator' },
     state: 'signed_in', ended: null, can_withdraw: true, cleanup: [{ what: 'account', name: 'Ana', ticked: false }, { what: 'grant', name: 'Atlas', ticked: false }, { what: 'team', name: "Ana's workspace", ticked: true }] };
 
-  it('lists the invites under Invite someone, says when there are none and when they cannot be read', async () => {
-    const c = console_({ [`${PATH}/invites`]: { invites: [open] } }), slot = c.$('slot');
+  it('shows populated grants and invites, hides empty sections, and reports a read failure', async () => {
+    const c = console_({ [`${PATH}/invites`]: { invites: [open], people: [person({ collab: 'viewer' })] } }), slot = c.$('slot');
     await c.invites.mount(slot, 'prj_1');
     expect(slot.innerHTML).toContain('<h3>People</h3>');
     expect(slot.innerHTML).toContain('Invite someone');
@@ -333,11 +335,28 @@ describe('the People card and Withdraw', () => {
     expect(slot.innerHTML).toContain('data-inv-withdraw="pin_1"');
     const none = console_({ [`${PATH}/invites`]: { invites: [] } }), s2 = none.$('slot');
     await none.invites.mount(s2, 'prj_1');
-    expect(s2.innerHTML).toContain('No open invites');
+    expect(s2.innerHTML).toContain('Give access');
+    expect(s2.innerHTML).not.toContain('Current access');
+    expect(s2.innerHTML).not.toContain('Invitations');
     const down = console_({}), s3 = down.$('slot');
     await down.invites.mount(s3, 'prj_1');
     expect(s3.innerHTML).toContain('Project access and invitations could not be read.');
     await down.invites.mount(null, 'prj_1');
+  });
+
+  it('opens the project access editor for the selected existing account', async () => {
+    const c = console_({ [`${PATH}/invites`]: { invites: [] },
+      [`${PATH}/invite-options`]: options({ people: [person(), person({ id: 'u_g', name: 'Already granted', grant: {} })] }) });
+    const slot = c.$('slot');
+    await c.invites.mount(slot, 'prj_1');
+    await c.$('[data-inv-access]', slot).onclick();
+    const { sh, title, fields, onGo } = c.log.sheets[0];
+    expect(title).toBe('Give access to Atlas');
+    expect(fields).not.toContain('Already granted');
+    c.$('#invAccessPerson', sh).value = 'u_s';
+    await onGo(sh);
+    expect(c.log.opened).toEqual(['u_s/prj_1']);
+    expect(c.log.posts).toEqual([]);
   });
 
   it('asks before withdrawing, with what the invite made and nobody used already ticked', async () => {
@@ -406,7 +425,7 @@ describe('where the console opens it', () => {
     const block = APP.replace(/\r\n/g, '\n').match(/const consoleComponents = \(\) => Object\.freeze\(\{\n([\s\S]*?)\n\}\);/)![1]!;
     const components = block.split('\n').filter((l) => !l.trim().startsWith('//')).join(' ').split(',').map((x) => x.split(':')[0]!.trim()).filter(Boolean);
     // The Users module's own: the installer's api and redraw, its openTeam, and its date field helpers.
-    const own = ['api', 'openTeam', 'redraw', 'muDay', 'muEnd'];
+    const own = ['api', 'openTeam', 'openAccess', 'redraw', 'muDay', 'muEnd'];
     expect(USERS).toContain('projectInvites({ ...components, muDay, muEnd, api, openTeam:');
     for (const name of [...takes, 'planDate']) {
       if (own.includes(name)) expect(USERS).toContain(name);
@@ -415,8 +434,7 @@ describe('where the console opens it', () => {
   });
 
   it('offers it in Add, on the project popup, on Foundation and in the project settings', () => {
-    expect(APP).toContain('<b>Someone to a project</b>');
-    expect(APP).toContain("if (accountOption) accountOption.onclick = () => { closeSheet(); run(() => projectPeople()?.pickProject()); };");
+    expect(APP).toContain("['Invite a person', 'Give someone project access, with an agent if needed.', 'user', people?.pickProject]");
     expect(APP).toContain("{ label: 'Invite someone', icon: 'plus', fn: () => run(() => projectPeople()?.sheet(pid)) }");
     // The People card is the administrator's, and an ecosystem has no teams to invite into.
     expect(APP).toContain("const ppl = projectPeople() && S.me?.role === 'admin' && !p.ecosystem ?");

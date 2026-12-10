@@ -165,6 +165,32 @@ const hash = () => createHash('sha256').update(JSON.stringify(['admin_users', 'u
   .map((t) => app.db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()))).digest('hex');
 
 describe('the leak test (§4)', () => {
+  it('lets an admin delegate a project budget to one member and revoke it immediately', async () => {
+    const project = `/api/projects/${seed.BRZ.project}`, budget = project + '/budget', assignment = project + '/budget-manager';
+    const accounts = (await call(admin, 'GET', '/api/users')).json.users as { id: string; username: string }[];
+    const jonasId = accounts.find((u) => u.username === 'jonas')!.id;
+    const anaId = accounts.find((u) => u.username === 'ana')!.id;
+    expect((await call(jonas, 'GET', budget)).status).toBe(403);
+    expect((await call(admin, 'PUT', assignment, { user_id: anaId })).status).toBe(400);
+    expect((await call(jonas, 'PUT', assignment, { user_id: jonasId })).status).toBe(403);
+    const assigned = await call(admin, 'PUT', assignment, { user_id: jonasId });
+    expect(assigned.status, assigned.text).toBe(200);
+    try {
+      expect((await call(jonas, 'GET', project + '/summary')).json.can_manage_budget).toBe(true);
+      const state = await call(jonas, 'GET', budget);
+      expect(state.status).toBe(200);
+      expect(state.json).not.toHaveProperty('responsibility');
+      const plan = { currency: 'EUR', starts_on: '2026-01-01', ends_on: '2026-12-31', total: 25_000, allocations: [], expenses: [] };
+      expect((await call(jonas, 'PUT', budget, { revision: state.json.revision, plan })).status).toBe(200);
+      expect((await call(ana, 'GET', budget)).status).toBe(404);
+      expect((await call(jonas, 'GET', `/api/projects/${seed.CNV.project}/budget`)).status).toBe(404);
+    } finally { expect((await call(admin, 'PUT', assignment, { user_id: null })).status).toBe(200); }
+    expect((await call(jonas, 'GET', budget)).status).toBe(403);
+    expect((await call(jonas, 'PUT', budget, {})).status).toBe(403);
+    expect((await call(jonas, 'GET', project + '/summary')).json.can_manage_budget).toBe(false);
+    expect((await call(admin, 'GET', budget)).json.plan.total).toBe(25_000);
+  });
+
   it('walks every registered route as Ana: no BRZ data anywhere, admin routes 403, BRZ ids answer like random ids', async () => {
     const routes = [...new Set(app.adminRoutes)].filter((r) => ALL_SCOPES[r] !== 'public' && !['POST /api/logout', 'POST /api/totp/enroll', 'POST /api/totp/confirm'].includes(r));
     expect(routes.length).toBeGreaterThan(150);

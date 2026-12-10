@@ -977,7 +977,8 @@ export default function install({ api, components, isId, teams, me, leaveGuard, 
   registerScreen('user', MU_VIEWS.user, { label: 'User', valid: isId, parent: () => ['users'], area: 'security', tab: 'users', headerRow: true });
   registerScreen('useracc', MU_VIEWS.useracc, { label: 'Access', valid: (arg) => /^[a-z]+[_-][A-Za-z0-9_-]+\/(folders|[a-z]+[_-][A-Za-z0-9_-]+)$/.test(arg), parent: (arg) => ['user', String(arg).split('/')[0]], area: 'security', tab: 'users' });
   fillSlot('vault.share', vpAddPerson);
-  fillSlot('project.people', { ...projectInvites({ ...components, muDay, muEnd, api, openTeam: (id) => { closeSheet(); openD('team', id); }, redraw }), inviteAgent: agentInvite({ ...components, api, teams, me }) });
+  fillSlot('project.people', { ...projectInvites({ ...components, muDay, muEnd, api, openTeam: (id) => { closeSheet(); openD('team', id); },
+    openAccess: (uid, pid) => openD('useracc', usAccessPath(uid, pid)), redraw }), inviteAgent: agentInvite({ ...components, api, teams, me }) });
   fillSlot('team.approvals', teamDeciders({ ...components, api }));
   fillSlot('agent.delegate', agentDelegate({ ...components, api }));
   fillSlot('agent.owner', agentOwner(components));
@@ -1188,7 +1189,7 @@ function inviteItemH(v, ui) {
 }
 
 function projectInvites(ui) {
-  const { $, $$, ic, esc, api, post, openSheet, fbSheet, toast, run, codeBox, kd, none, switchBtn, flipSwitch, selField, muDay, muEnd, onceArm, openTeam, redraw, row, routeOf } = ui;
+  const { $, $$, ic, esc, api, post, openSheet, fbSheet, toast, run, codeBox, kd, switchBtn, flipSwitch, selField, muDay, muEnd, onceArm, openTeam, openAccess, redraw, row, routeOf } = ui;
   const P = (pid) => `/projects/${encodeURIComponent(pid)}`;
   const swRow = (label, hint, id, on) => `<div class="tw-row"><div><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ''}</div>${switchBtn(label, on, `id="${id}"`)}</div>`;
   const seg = (id, label, items, cur) => `<nav class="seg eq" id="${id}" role="group" aria-label="${esc(label)}">${items.map(([v, l]) => `<button type="button" data-v="${v}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${l}</button>`).join('')}</nav>`;
@@ -1281,15 +1282,31 @@ function projectInvites(ui) {
     if (w) onceArm($('.inv-welcome', card), 'Welcome card');
   }
 
-  /* The project's People card: its invites and Invite someone. */
+  async function giveAccess(pid, anchor) {
+    const { project, people } = await api(`${P(pid)}/invite-options`);
+    const eligible = people.filter((p) => !p.grant);
+    if (!eligible.length) return openSheet({ title: 'Give access', anchor,
+      html: '<div class="sheet-form"><p>Everyone eligible on this hub already has access, or there are no eligible accounts yet.</p></div>' });
+    return fbSheet({ title: `Give access to ${project.name}`, anchor, label: 'Continue',
+      fields: selField('invAccessPerson', 'Person', [['', 'Choose a person'], ...eligible.map((p) => [p.id, `${p.name} · ${p.username}`])], ''),
+      onGo: async (sh) => {
+        const uid = $('#invAccessPerson', sh).value;
+        if (!uid) return ['Choose a person.', 'invAccessPerson'];
+        await openAccess(uid, pid);
+        return null;
+      } });
+  }
+
+  /* The project's People card shows grants and invitations only when present. */
   async function cardH(pid) {
     const r = await api(`${P(pid)}/invites`).catch(() => null);
     const current = r?.people ?? [];
-    const body = !r ? '<p class="meta">Project access and invitations could not be read.</p>' : `<section aria-label="Current access"><h4>Current access</h4>
-      ${current.length ? current.map(person => row({title:person.name,meta:{viewer:'Viewer',teammate:'Teammate',independent:'Independent'}[person.collab],
-        href:routeOf('useracc', `${person.id}/${pid}`),chev:true})).join('') : none('user', 'No individual project grants')}</section>
-      <section aria-label="Invitations"><h4>Invitations</h4>${r.invites.length ? `<ul class="inv-list">${r.invites.map((v) => inviteItemH(v, ui)).join('')}</ul>` : none('team', 'No open invites')}</section>`;
-    return `<div class="bp-c pcard kvc inv-card" data-inv-card="${esc(pid)}">${kd('People', `<button type="button" class="btn sm" data-inv-new>${ic('plus')}Invite someone</button>`)}${body}</div>`;
+    const grants = current.length ? `<section aria-label="Current access"><h4>Current access</h4>
+      ${current.map(person => row({title:person.name,meta:{viewer:'Viewer',teammate:'Teammate',independent:'Independent'}[person.collab],
+        href:routeOf('useracc', `${person.id}/${pid}`),chev:true})).join('')}</section>` : '';
+    const invites = r?.invites.length ? `<section aria-label="Invitations"><h4>Invitations</h4><ul class="inv-list">${r.invites.map((v) => inviteItemH(v, ui)).join('')}</ul></section>` : '';
+    const actions = `<div class="inv-card-actions"><button type="button" class="btn sm" data-inv-access>${ic('key')}Give access</button><button type="button" class="btn sm ghost" data-inv-new>Invite someone</button></div>`;
+    return `<div class="bp-c pcard kvc inv-card" data-inv-card="${esc(pid)}">${kd('People', actions)}${r ? grants + invites : '<p class="meta">Project access and invitations could not be read.</p>'}</div>`;
   }
 
   function withdrawSheet(pid, v, after) {
@@ -1312,6 +1329,7 @@ function projectInvites(ui) {
     wire(slot, pid, () => mount(slot, pid));
   }
   function wire(root, pid, again) {
+    const grant = $('[data-inv-access]', root); if (grant) grant.onclick = () => run(() => giveAccess(pid, grant));
     const add = $('[data-inv-new]', root); if (add) add.onclick = () => run(() => sheet(pid));
     $$('[data-inv-team]', root).forEach((b) => (b.onclick = () => openTeam(b.dataset.invTeam)));
     $$('[data-inv-withdraw]', root).forEach((b) => (b.onclick = () => run(async () => {

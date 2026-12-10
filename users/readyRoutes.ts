@@ -24,6 +24,8 @@ export const MEMBER_READY: ReadonlySet<string> = new Set([
   'POST /api/teams/:id/tasks/:taskId/dismiss', 'POST /api/teams/:id/tasks/dismiss', 'POST /api/teams/:id/plan-request', 'POST /api/teams/:id/status-request',
   'GET /api/requests', 'POST /api/requests/:id/approve', 'POST /api/requests/:id/deny',
   // The Blueprint: read in granted projects; proposals and operator acts routed to deciders
+  'GET /api/projects/:id/budget', 'PUT /api/projects/:id/budget',
+  'POST /api/projects/:id/budget-handoffs/:handoff',
   'GET /api/projects', 'GET /api/projects/:id/blueprint', 'GET /api/projects/:id/browse', 'GET /api/projects/:id/items/:key', 'GET /api/projects/:id/items/:key/history', 'GET /api/projects/:id/meetings', 'GET /api/projects/:id/questions', 'GET /api/projects/:id/research', 'GET /api/projects/:id/rules', 'GET /api/projects/:id/rules/applied', 'GET /api/projects/:id/summary',
   'GET /api/projects/:id/overview', 'GET /api/projects/:id/export.md', 'GET /api/blueprint/attention', 'GET /api/blueprint/views', 'PUT /api/blueprint/views',
   // The task board, read only, where the operator shares it with members (memberBoard.ts)
