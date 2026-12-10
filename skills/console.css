@@ -1,7 +1,4 @@
 /* Skills (docs/design-guidelines.md, Skills screens): the library, one skill's page and the approval view */
-.sk-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}
-.sk-tools .sel{flex:0 1 260px;max-width:100%;min-width:0}
-.sk-tools .btn{margin-left:auto}
 .sk-desc{margin:0 0 var(--s1);font:var(--t-body);overflow-wrap:anywhere}
 .sk-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);margin-top:var(--s3);align-items:start}
 .sk-col{display:flex;flex-direction:column;gap:var(--s3);min-width:0}
@@ -40,8 +37,6 @@
 .sk-picks .inp{flex:1;min-width:180px}
 .sk-edit textarea{white-space:pre;overflow:auto;font:var(--t-id)}
 @media (max-width:767.98px){
-  .sk-tools .sel{flex:1 1 100%}
-  .sk-tools .btn{flex:1;height:var(--h-touch)}
   .sk-foot{bottom:calc(var(--h-nav) + env(safe-area-inset-bottom))}
   .sk-foot .meta{flex:1 1 100%}
   .sk-foot .btn{flex:1}

@@ -38,16 +38,18 @@ describe('the library row', () => {
       usProjects: async () => [{ id: 'p_one', name: 'Research' }, { id: 'p_two', name: 'Empty project' }],
       overline: () => '', row: ({ title, meta }: { title: string; meta: string }) => `<p>${title} · ${meta}</p>`,
     });
-    const view = (ctx.VIEWS as { skills: (arg?: string) => Promise<{ b: string }> }).skills;
-    const all = (await view()).b;
-    expect(all).toContain('All libraries (2)');
-    expect(all).toContain('Hub library (1)');
-    expect(all).toContain('Research (1)');
-    expect(all).toContain('project-skill · Research');
-    expect(all).not.toContain('Empty project');
-    const research = (await view('p_one')).b;
-    expect(research).toContain('value="p_one" selected');
-    expect(research).not.toContain('hub-skill');
+    const view = (ctx.VIEWS as { skills: (arg?: string) => Promise<{ a: string; b: string; skillCount: number }> }).skills;
+    const all = await view();
+    expect(all.a).toContain('All libraries (2)');
+    expect(all.a).toContain('Hub library (1)');
+    expect(all.a).toContain('Research (1)');
+    expect(all.a).toContain('New skill');
+    expect(all.b).toContain('project-skill · Research');
+    expect(all.a).not.toContain('Empty project');
+    const research = await view('p_one');
+    expect(research.a).toContain('value="p_one" selected');
+    expect(research.b).not.toContain('hub-skill');
+    expect(research.skillCount).toBe(2);
     expect((await view('p_two')).b).toContain('hub-skill');
   });
 

@@ -254,16 +254,18 @@ VIEWS.skills = async (arg) => {
   }
   const libraries = [...names].filter(([id]) => counts.has(id));
   const selected = libraries.some(([id]) => id === arg) ? arg : '';
-  const t = (n) => `${ic('book')}Skills${n === undefined ? '' : ` <span class="n">${n}</span>`}`;
   const L = selected ? d.skills.filter((s) => libraryOf(s) === selected) : d.skills;
-  const list = L.length ? `<div class="pcard">${overline('Skills', L.length)}${L.map((s) => row({ lead: ic('book'), title: s.name, meta: [selected ? '' : names.get(libraryOf(s)), skRowMeta(s)].filter(Boolean).join(' · '), trail: pill(...skState(s)), chev: true, cls: 'sk-row', attrs: { 'data-skill': s.id } })).join('')}</div>`
+  const list = L.length ? `<div class="pcard">${L.map((s) => row({ lead: ic('book'), title: s.name, meta: [selected ? '' : names.get(libraryOf(s)), skRowMeta(s)].filter(Boolean).join(' · '), trail: pill(...skState(s)), chev: true, cls: 'sk-row', attrs: { 'data-skill': s.id } })).join('')}</div>`
     + (L.some((s) => !s.usage) ? '<p class="hint">Use is counted only on PCs whose user turned on usage reports.</p>' : '')
     : `<div class="pcard">${none('book', 'No skills yet.')}</div>`;
   const add = (anchor) => run(() => skAdd(anchor, selected || 'hub'));
   return {
-    t: t(L.length),
+    t: `${ic('book')}Skills`,
+    skillCount: d.skills.length,
+    a: (libraries.length ? `<select class="sel" id="skPj" aria-label="Library"><option value="">All libraries (${d.skills.length})</option>${libraries.map(([id, name]) => `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(name)} (${counts.get(id)})</option>`).join('')}</select>` : '')
+      + `<button type="button" class="btn sm pri" id="skNew">${ic('plus')}New skill</button>`,
     pmenu: [{ label: 'New skill', icon: 'plus', fn: () => add(null) }],
-    b: `<div class="sk-tools">${libraries.length ? `<select class="sel" id="skPj" aria-label="Library"><option value="">All libraries (${d.skills.length})</option>${libraries.map(([id, name]) => `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(name)} (${counts.get(id)})</option>`).join('')}</select>` : ''}<button type="button" class="btn pri" id="skNew">${ic('plus')}New skill</button></div>${list}`,
+    b: list,
     after() {
       const filter = $('#skPj');
       if (filter) filter.onchange = (e) => openD('skills', e.target.value, true);
