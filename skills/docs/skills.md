@@ -315,6 +315,8 @@ An agent is told at its next turn, with an ordinary notice, so a session does no
 - **removed**, when its PC reports the skill `removed`. That covers every way a skill goes: turned off, archived, the agent leaving the team, the module off for its team or the hub. When the module goes off, agents are also told by the module's own notice.
 - **decided**, to the agent that suggested a skill or a change, when the operator accepts or declines it (see "Suggestions").
 
+These notices are separate from the agent's brief. The brief lists its installed skills by name, in its "Tools you have" section; see `docs/agent-library.md` §5.1 in the core repository for how the brief is built.
+
 ## Usage
 
 Knowing that a skill was used means reading transcripts, which the connector does only under the PC user's usage opt-in (off by default). v1 does not report usage: the API answers `usage: null` and the console shows "not reported".
