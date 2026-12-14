@@ -19,16 +19,22 @@ const skHasHidden = (text) => String(text ?? '').replace(/\r\n/g, '\n').replace(
 /* On: someone gets an approved version. To decide: a draft waits for approval. Off: nobody gets it. */
 const skOn = (s) => (s.assigned?.mode || 'off') !== 'off';
 const skState = (s) => (s.latest_draft ? ['To decide', 'warn'] : skOn(s) && s.current_version ? ['On', 'ok'] : ['Off', 'idle']);
-/* Who gets it: by name where the skill's own page has the names, else how many teams and agents were chosen. */
+/* Who gets it: by name where the skill's own page has the names, else how many teams and agents were chosen. Nothing when
+   nobody does: the Off chip says so, and a line shows only what happened. */
+// True when a draft waits, the skill is set to some agents and nobody is picked yet: Approve stays off until someone is.
+const skNeedsPick = (s, v) => v.status === 'draft' && s.status !== 'archived' && skOn(s) && !skWho(s);
 function skWho(s) {
   const a = s.assigned || { mode: 'off' };
   if (a.mode === 'all') return s.project_id === null ? 'Every agent' : 'Every team in the project';
-  if (a.mode !== 'some') return 'Nobody';
+  if (a.mode !== 'some') return '';
   const names = (s.assignments || []).filter((x) => x.scope !== 'all').map((x) => x.label);
-  return names.join(', ') || [a.teams ? plural(a.teams, 'team') : '', a.agents ? plural(a.agents, 'agent') : ''].filter(Boolean).join(' and ') || 'Nobody';
+  return names.join(', ') || [a.teams ? plural(a.teams, 'team') : '', a.agents ? plural(a.agents, 'agent') : ''].filter(Boolean).join(' and ');
 }
-/* Usage is known only where a PC's user opted in to usage reports; the hub answers null until then. */
-const skUse = (u) => (u && Number.isFinite(u.week) ? `${plural(u.week, 'use')} this week` : 'use not reported');
+/* Usage is known only where a PC's user opted in to usage reports; the hub answers null until then. Uses show only when there
+   were some: no line says a skill was not used or that its use is not known. */
+const skUse = (u) => (u && Number.isFinite(u.week) && u.week > 0 ? `${plural(u.week, 'use')} this week` : '');
+/* Uses this week by agent, only for agents with some: "Ada: 3 uses this week · Bo: 1 use this week". */
+const skAgentUse = (u) => (u?.by_agent || []).filter((x) => x.week > 0).map((x) => `${x.label}: ${plural(x.week, 'use')} this week`).join(' · ');
 const skRowMeta = (s) => [`v${s.current_version || s.latest_draft?.version || 1}`, skWho(s), skOn(s) && s.current_version ? `reaches ${plural(s.reach || 0, 'agent')}` : '', s.quarantined ? 'changed on a PC' : '', skUse(s.usage)].filter(Boolean).join(' · ');
 /* The top block of SKILL.md ("---" name, description "---"). */
 function skFrontMatter(text) {
@@ -81,7 +87,7 @@ function skTeamLine(team, installs, pcOf) {
   const ids = new Set(team.agent_ids || []), mine = (installs || []).filter((i) => ids.has(i.agent_id));
   const pcs = new Set([...[...ids].map(pcOf).filter(Boolean), ...mine.map((i) => i.machine_id)]);
   const at = (state) => new Set(mine.filter((i) => i.state === state).map((i) => i.machine_id)).size;
-  if (!pcs.size) return 'No PC yet';
+  if (!pcs.size) return ''; // no PC to install on yet: nothing has happened to say
   const bad = at('quarantined'), no = at('refused');
   return [`Installed on ${at('installed')} of ${plural(pcs.size, 'PC')}`, bad ? `changed on ${plural(bad, 'PC')}` : '', no ? `not installed on ${plural(no, 'PC')}` : ''].filter(Boolean).join(' · ');
 }
@@ -256,7 +262,7 @@ VIEWS.skills = async (arg) => {
   const selected = libraries.some(([id]) => id === arg) ? arg : '';
   const L = selected ? d.skills.filter((s) => libraryOf(s) === selected) : d.skills;
   const list = L.length ? `<div class="pcard">${L.map((s) => row({ lead: ic('book'), title: s.name, meta: [selected ? '' : names.get(libraryOf(s)), skRowMeta(s)].filter(Boolean).join(' · '), trail: pill(...skState(s)), chev: true, cls: 'sk-row', attrs: { 'data-skill': s.id } })).join('')}</div>`
-    + (L.some((s) => !s.usage) ? '<p class="hint">Use is counted only on PCs whose user turned on usage reports.</p>' : '')
+    + '<p class="hint">Uses count Claude Code agents only: Codex and Hermes agents cannot report skill uses.</p>'
     : `<div class="pcard">${none('book', 'No skills yet.')}</div>`;
   const add = (anchor) => run(() => skAdd(anchor, selected || 'hub'));
   return {
@@ -339,7 +345,7 @@ VIEWS.skill = async (id) => {
     here: { label: s.name, meta: projName },
     dbar: { title: s.name, menu: acts },
     a: archived ? '' : `<button type="button" class="btn sm" id="skEditB"${newest ? '' : ' disabled'}>${ic('edit')}Edit</button><button type="button" class="btn sm" id="skCopyB"${live ? '' : ' disabled'}>${ic('copy')}Copy to project</button>${moreBtn()}`,
-    b: `<p class="sk-desc">${skSafe(s.description || '')}</p><p class="hint">${esc([projName, s.current_version ? `v${s.current_version} is current` : 'No approved version yet', skUse(s.usage)].filter(Boolean).join(' · '))}</p>${copies}${warns}<div class="sk-cols"><div class="sk-col">${todo}${doc}${versions}</div><div class="sk-col">${who}${agents}</div></div>`,
+    b: `<p class="sk-desc">${skSafe(s.description || '')}</p><p class="hint">${esc([projName, s.current_version ? `v${s.current_version} is current` : '', skUse(s.usage)].filter(Boolean).join(' · '))}</p>${skAgentUse(s.usage) ? `<p class="hint">${esc(skAgentUse(s.usage))}</p>` : ''}${copies}${warns}<div class="sk-cols"><div class="sk-col">${todo}${doc}${versions}</div><div class="sk-col">${who}${agents}</div></div>`,
     after() {
       const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
       on('#skEditB', () => run(() => skEdit(s, newest)));
@@ -395,7 +401,8 @@ VIEWS.skillv = async (arg) => {
   const count = (k) => files.filter((f) => f.change === k).length;
   const sum = against ? [['changed', 'changed'], ['added', 'new'], ['removed', 'removed'], ['same', 'unchanged']].filter(([k]) => count(k)).map(([k, w]) => `${count(k)} ${w}`).join(', ') + ` (against v${against})` : plural(files.length, 'file');
   const will = skWho(s), draft = v.status === 'draft' && s.status !== 'archived', older = v.status === 'approved' && n !== s.current_version && s.status !== 'archived';
-  const foot = draft ? `<span class="meta">${esc(!skOn(s) ? `Nobody gets this skill yet. After approving, turn it on under Who gets it.` : `Approving makes v${n} current for ${will === 'Every team in the project' ? 'every team in the project' : will}, at their next turn.`)}</span><button type="button" class="btn" id="skReject">Reject</button><button type="button" class="btn pri" id="skApprove">Approve v${n}</button>`
+  const pick = skNeedsPick(s, v);
+  const foot = draft ? `<span class="meta">${esc(!skOn(s) ? `Nobody gets this skill yet. After approving, turn it on under Who gets it.` : pick ? `Pick the agents who get it.` : `Approving makes v${n} current for ${will === 'Every team in the project' ? 'every team in the project' : will}, at their next turn.`)}</span><button type="button" class="btn" id="skReject">Reject</button><button type="button" class="btn pri" id="skApprove"${pick ? ' disabled' : ''}>Approve v${n}</button>`
     : older ? `<span class="meta">${esc(`v${s.current_version} is current.`)}</span><button type="button" class="btn" id="skBack">Use v${n} again</button>` : '';
   return {
     t: `${ic('book')}<span class="ellip">${esc(s.name)} v${n}</span> ${skVersionPill(v, s)}`,

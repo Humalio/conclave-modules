@@ -319,7 +319,7 @@ These notices are separate from the agent's brief. The brief lists its installed
 
 ## Usage
 
-Knowing that a skill was used means reading transcripts, which the connector does only under the PC user's usage opt-in (off by default). v1 does not report usage: the API answers `usage: null` and the console shows "not reported".
+Knowing that a skill was used means reading transcripts, which the connector does only under the PC user's usage opt-in (off by default). v1 does not report usage: the API answers `usage: null`, and the console says nothing about use. A skill's line shows only what happened: its uses appear ("12 uses this week") only when there were some, and no line says "Nobody", "not reported", "Not used yet", "Use not known", "No PC yet" or "No approved version yet"; the Off chip already says that nobody gets a skill.
 
 ## Connector behavior
 

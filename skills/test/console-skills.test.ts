@@ -15,7 +15,7 @@ const from = mod.indexOf('/* ---------- Skills (docs/skills.md'), to = mod.index
 const block = mod.slice(from, to);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const NAMES = ['skSafe', 'skHasHidden', 'skState', 'skWho', 'skRowMeta', 'skFrontMatter', 'skSkillMd', 'skDiff', 'skAssignBody', 'skTeamLine', 'skVersionLine', 'skPickProblem', 'skRefusal', 'skFileH', 'skWithBase', 'skOrder'];
+const NAMES = ['skSafe', 'skHasHidden', 'skState', 'skWho', 'skNeedsPick', 'skUse', 'skAgentUse', 'skRowMeta', 'skFrontMatter', 'skSkillMd', 'skDiff', 'skAssignBody', 'skTeamLine', 'skVersionLine', 'skPickProblem', 'skRefusal', 'skFileH', 'skWithBase', 'skOrder'];
 const ctx: Record<string, unknown> = { VIEWS: {}, dt: () => '12 Nov' };
 vm.createContext(ctx);
 const K = vm.runInContext([...['ic', 'esc', 'cap', 'plural', 'pill'].map(line), block, `({ ${NAMES.join(', ')} })`].join('\n'), ctx) as Record<string, (...a: any[]) => any>;
@@ -59,9 +59,33 @@ describe('the library row', () => {
     expect(K.skState!(skill())[0]).toBe('Off');
     expect(K.skState!(skill({ current_version: null, assigned: { mode: 'all' } }))[0]).toBe('Off');
   });
-  it('says the version, who gets it, how far it reaches and that use is not reported', () => {
-    expect(K.skRowMeta!(skill({ assigned: some, reach: 6, quarantined: 1 }))).toBe('v3 · 2 teams and 1 agent · reaches 6 agents · changed on a PC · use not reported');
-    expect(K.skRowMeta!(skill({ current_version: null, latest_draft: { version: 1 } }))).toBe('v1 · Nobody · use not reported');
+  it('lists uses this week by agent, only for agents with some', () => {
+    expect(K.skAgentUse!({ week: 4, by_agent: [{ label: 'Ada', week: 3, total: 9 }, { label: 'Bo', week: 0, total: 5 }, { label: 'Cy', week: 1, total: 1 }] })).toBe('Ada: 3 uses this week · Cy: 1 use this week');
+    expect(K.skAgentUse!({ week: 0, by_agent: [{ label: 'Ada', week: 0, total: 9 }] })).toBe('');
+    expect(K.skAgentUse!(null)).toBe('');
+  });
+
+
+  it('says once, under the list, that Codex and Hermes agents cannot report skill uses', () => {
+    expect(block).toContain('Codex and Hermes agents cannot report skill uses');
+    expect(block.match(/cannot report skill uses/g)?.length).toBe(1);
+  });
+  it('asks for a pick, and keeps Approve off, when some agents are chosen but nobody is picked', () => {
+    const draft = { status: 'draft' };
+    expect(K.skNeedsPick!(skill({ assigned: { mode: 'some' }, assignments: [] }), draft)).toBe(true);
+    expect(K.skNeedsPick!(skill({ assigned: { mode: 'some' }, assignments: chosen }), draft)).toBe(false);
+    expect(K.skNeedsPick!(skill({ assigned: { mode: 'all' }, assignments: [{ scope: 'all', label: 'All teams' }] }), draft)).toBe(false);
+    expect(K.skNeedsPick!(skill({ assigned: { mode: 'some' }, assignments: [] }), { status: 'approved' })).toBe(false);
+  });
+  it('says only what happened: the version, who gets it, how far it reaches, and uses when there were some', () => {
+    expect(K.skRowMeta!(skill({ assigned: some, reach: 6, quarantined: 1 }))).toBe('v3 · 2 teams and 1 agent · reaches 6 agents · changed on a PC');
+    // Nobody has it and its use is not known: the line says neither (the Off chip says the first).
+    expect(K.skRowMeta!(skill({ current_version: null, latest_draft: { version: 1 } }))).toBe('v1');
+    // No uses this week is not news either.
+    expect(K.skRowMeta!(skill({ assigned: some, reach: 2, usage: { week: 0 } }))).toBe('v3 · 2 teams and 1 agent · reaches 2 agents');
+    for (const u of [null, undefined, { week: null }, { week: 0 }]) expect(K.skUse!(u)).toBe('');
+    expect(K.skWho!(skill())).toBe('');
+    expect(K.skWho!(skill({ assigned: { mode: 'some' }, assignments: [] }))).toBe('');
     expect(K.skRowMeta!(skill({ assigned: { mode: 'all' }, reach: 1, usage: { week: 3 } }))).toBe('v3 · Every team in the project · reaches 1 agent · 3 uses this week');
   });
   it('names who gets it where the names are known', () => {
@@ -115,7 +139,7 @@ describe('who gets it', () => {
     const pc = (a: string) => ({ a: 'pc1', b: 'pc2', c: 'pc3' } as Record<string, string>)[a];
     const installs = [{ agent_id: 'a', machine_id: 'pc1', state: 'installed' }, { agent_id: 'b', machine_id: 'pc2', state: 'quarantined' }, { agent_id: 'c', machine_id: 'pc3', state: 'refused' }];
     expect(K.skTeamLine!({ agent_ids: ['a', 'b', 'c'] }, installs, pc)).toBe('Installed on 1 of 3 PCs · changed on 1 PC · not installed on 1 PC');
-    expect(K.skTeamLine!({ agent_ids: ['z'] }, installs, pc)).toBe('No PC yet');
+    expect(K.skTeamLine!({ agent_ids: ['z'] }, installs, pc)).toBe(''); // no PC yet: nothing to say
   });
 });
 
@@ -206,9 +230,8 @@ describe('the approval view', () => {
 });
 
 describe('where Skills sits in the console', () => {
-  it('is a Work tab after Directives, on desktop and on phones, with its icon', () => {
-    const tabs = [...html.matchAll(/data-go="(directives|skills|usage)"/g)].map((m) => m[1]).join(' ');
-    expect(tabs).toContain('directives usage directives usage');
+  it('is a Work tab before Usage, on desktop and on phones, with its icon', () => {
+    // The console has no Directives tab: Skills is a nav item placed before Usage.
     expect(mod).toContain("id: 'skills', label: 'Skills', icon: 'book', area: 'agents', before: 'usage'");
     expect(html).toContain('<symbol id="i-book"');
   });
