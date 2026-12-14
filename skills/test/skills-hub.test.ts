@@ -241,7 +241,7 @@ describe('the library, who gets it and the manifest', () => {
     const c = await api('POST', '/skills', { project_id: prj, name: 'notes-helper', files: files('notes-helper', [{ path: 'scripts/tidy.py', text: 'print("tidy")\n' }]) });
     expect(c.status).toBe(200);
     const id = c.body.id as string;
-    expect(c.body).toMatchObject({ current_version: null, latest_draft: { version: 1 }, assigned: { mode: 'off' }, usage: null });
+    expect(c.body).toMatchObject({ current_version: null, latest_draft: { version: 1 }, assigned: { mode: 'off' }, usage: { week: 0, total: 0, by_agent: [] } });
     // A draft reaches no one, even when on.
     expect((await api('PUT', `/skills/${id}/assignments`, { mode: 'some', teams: [teamA], base_version: 0 })).status).toBe(200);
     expect(await entry(a1, 'notes-helper')).toBeUndefined();

@@ -133,6 +133,19 @@ export class Skills {
   }
   private label(agentId: string): string { return (this.db.prepare('SELECT label FROM agents WHERE id=?').get(agentId) as { label: string } | undefined)?.label ?? agentId; }
 
+  /** Skill calls the connectors counted for this skill from the agents it reaches: this week's and the total, by agent. Only agents the skill reaches count; a client that cannot report skill use adds none. */
+  private usage(s: SkillRow): { week: number; total: number; by_agent: { agent_id: string; label: string; week: number; total: number }[] } {
+    const since = new Date(this.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    const pick = this.db.prepare('SELECT COALESCE(SUM(calls),0) total, COALESCE(SUM(CASE WHEN day>=? THEN calls ELSE 0 END),0) week FROM connector_skill_usage WHERE agent_id=? AND skill=?');
+    // The copy the hub delivers is the folder conclave-<name>; a bare <name> is a different, local copy and is not counted.
+    const delivered = `conclave-${s.name}`;
+    const by = this.recipients(s.id).map((agent_id) => {
+      const r = pick.get(since, agent_id, delivered) as { total: number; week: number };
+      return { agent_id, label: this.label(agent_id), week: r.week, total: r.total };
+    }).filter((r) => r.total > 0).sort((a, b) => b.week - a.week || b.total - a.total);
+    return { week: by.reduce((n, r) => n + r.week, 0), total: by.reduce((n, r) => n + r.total, 0), by_agent: by };
+  }
+
   private summary(s: SkillRow) {
     const rows = this.assignments(s.id), mode = this.modeOf(rows);
     const draft = this.db.prepare("SELECT version, package_hash, created_at FROM skill_versions WHERE skill_id=? AND status='draft' ORDER BY version DESC LIMIT 1").get(s.id) as { version: number; package_hash: string; created_at: number } | undefined;
@@ -142,7 +155,7 @@ export class Skills {
       latest_draft: draft ? { version: draft.version, package_hash: draft.package_hash, created_at: draft.created_at } : null,
       source: s.source_skill_id ? { skill_id: s.source_skill_id, version: s.source_version, project_id: s.source_project_id } : null,
       assigned: { mode, teams: rows.filter((r) => r.scope === 'team').length, agents: rows.filter((r) => r.scope === 'agent').length },
-      reach: this.recipients(s.id).length, quarantined, assign_version: s.assign_version, usage: null, created_at: s.created_at, updated_at: s.updated_at,
+      reach: this.recipients(s.id).length, quarantined, assign_version: s.assign_version, usage: this.usage(s), created_at: s.created_at, updated_at: s.updated_at,
     };
   }
   list(projectId: string | null | undefined, includeArchived = false) {
